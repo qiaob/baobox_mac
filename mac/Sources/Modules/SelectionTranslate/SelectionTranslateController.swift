@@ -71,6 +71,8 @@ final class SelectionTranslateController {
     private var keyMonitor: Any?
     /// 最近一次左键按下的位置（Quartz 坐标），抬起时据此判断是不是拖选。
     private var mouseDownPoint: CGPoint?
+    /// 左键按下时的光标：「I」形 = 在选文字。
+    private var mouseDownCursor = SelectionCursorKind.unknown
     /// 左键按下时剪贴板的 changeCount。抬起后它变了 = 前台 App 自己把选区拷进了剪贴板
     /// （终端的「选中即复制」、TUI 用 OSC 52 自己复制），直接用，不必再借剪贴板。
     private var mouseDownChangeCount: Int?
@@ -82,11 +84,8 @@ final class SelectionTranslateController {
     /// 借剪贴板路径上次弹出的文字。终端里的选区会一直留着，之后拖窗口之类的拖动会把它再拷出来一次 ——
     /// 同一段就不再弹，直到一次普通单击（通常会清掉选区）。
     private var lastBorrowedText = ""
-    /// 自动弹出借剪贴板时连续拷出文件 / 图片（不是文字）的次数，按 App 记。连续 `notTextLimit` 次
-    /// （Finder 选文件、设计软件拖图层）就本次运行内不再对它借；拷到一次文字就清零 ——
-    /// 浏览器里偶尔选到一张图不该把整个浏览器拉黑（以前一次就拉黑，GitHub 上选到图后 Brave 再也不弹）。
-    private var notTextStrikes: [pid_t: Int] = [:]
-    private static let notTextLimit = 3
+    /// 自动弹出借剪贴板时连续拷出文件 / 图片（不是文字）就先停一阵，按 App + 窗口记。
+    private var borrowPause = SelectionBorrowPause()
 
     /// 原文长度上限：超长段落截断，避免把整篇文章塞进翻译会话。
     private static let maxCharacters = 8000
@@ -167,6 +166,7 @@ final class SelectionTranslateController {
                 "manual borrow in \(front.bundleIdentifier ?? "?", privacy: .public): \(summary, privacy: .public)")
             guard let self else { return }
             if case .copied(let text, let method) = outcome {
+                self.borrowPause.recordText(pid: front.processIdentifier)
                 let route: SelectionTextResult.Route = method == .menu ? .menuCopy : .keystrokeCopy
                 completion(SelectionTextResult(text: text, anchorRect: anchor, route: route))
             } else {
@@ -449,7 +449,9 @@ final class SelectionTranslateController {
                     SelectionTranslateController.shared.handleMouseDown(at: event.location)
                 case .leftMouseUp:
                     let clicks = Int(event.getIntegerValueField(.mouseEventClickState))
-                    SelectionTranslateController.shared.handleMouseUp(at: event.location, clickCount: clicks)
+                    let shift = event.flags.contains(.maskShift)
+                    SelectionTranslateController.shared.handleMouseUp(at: event.location, clickCount: clicks,
+                                                                     shift: shift)
                 default:
                     break
                 }
@@ -509,14 +511,16 @@ final class SelectionTranslateController {
 
     fileprivate func handleMouseDown(at quartzPoint: CGPoint) {
         mouseDownPoint = quartzPoint
+        mouseDownCursor = Self.currentCursor()
         mouseDownChangeCount = NSPasteboard.general.changeCount
     }
 
     /// 鼠标抬起后等 `popupDelay` 再查选区：等 App 先把选区落定，也给「选中只是为了复制」留出按 ⌘C 的时间。
     /// `quartzPoint` 是 CGEvent 的坐标（主屏左上原点）。
-    fileprivate func handleMouseUp(at quartzPoint: CGPoint, clickCount: Int) {
+    fileprivate func handleMouseUp(at quartzPoint: CGPoint, clickCount: Int, shift: Bool) {
         let downPoint = mouseDownPoint
         let downChangeCount = mouseDownChangeCount
+        let cursor = mouseDownCursor
         mouseDownPoint = nil
         mouseDownChangeCount = nil
         gestureGeneration += 1
@@ -530,40 +534,48 @@ final class SelectionTranslateController {
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
 
-        // 像不像在选文字：拖过一段距离，或双击选词 / 三击选行。只有这样 AX 读不到时才借剪贴板。
+        // 像不像在选文字：拖过一段距离、双击选词 / 三击选行，或 ⇧ 点击扩展选区（后者只走 AX）。普通单击不弹：
+        // 网页里点按钮选区还留着、点地址栏会全选网址，都不是在选文字。
         let dragged = downPoint.map { hypot($0.x - quartzPoint.x, $0.y - quartzPoint.y) >= Self.dragThreshold } ?? false
         let selectionGesture = dragged || clickCount >= 2
-        if !selectionGesture { lastBorrowedText = "" }
+        pendingSelectionCheck?.cancel()
+        guard selectionGesture || shift else {
+            lastBorrowedText = ""
+            return
+        }
         let pid = front.processIdentifier
         let generation = gestureGeneration
         let anchor = primaryHeight.map { CGRect(x: quartzPoint.x, y: $0 - quartzPoint.y, width: 1, height: 1) }
         let upChangeCount = NSPasteboard.general.changeCount
 
-        pendingSelectionCheck?.cancel()
         let work = DispatchWorkItem { [weak self] in
             // asyncAfter 跑在主队列上，与类同为 MainActor 隔离域。
             MainActor.assumeIsolated {
                 guard let self, SelectionTranslateSettings.autoPopup, generation == self.gestureGeneration else { return }
-                if let result = SelectionText.fetchViaAccessibility() {
+                if let result = SelectionText.fetchViaAccessibility(mouse: anchor?.origin) {
                     // 等待期间用菜单 / 右键「拷贝」复制了：选中只是为了复制，不弹。
                     guard NSPasteboard.general.changeCount == upChangeCount else { return }
                     let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { return }
                     // 同一段文字 2 秒内不重复弹（比如用户在同一选区上又点了一下）。
-                    if text == self.lastShownText, Date().timeIntervalSince(self.lastShownAt) < 2 {
+                    // 光标不是「I」形（拖窗口、滚动条、图片）时，选区只是还留着，同一段也不再弹。
+                    if text == self.lastShownText,
+                       cursor == .other || Date().timeIntervalSince(self.lastShownAt) < 2 {
                         return
                     }
+                    SelectionTranslateLog.selection.notice(
+                        "auto in \(front.bundleIdentifier ?? "?", privacy: .public): accessibility \(text.count) chars")
                     self.show(result)
                     return
                 }
                 // AX 读不到（很多终端、部分自绘界面）：满足设计文档 §2 的条件才借剪贴板。
                 guard selectionGesture, SelectionTranslateSettings.copyFallback,
-                      self.notTextStrikes[pid, default: 0] < Self.notTextLimit,
+                      !self.isBorrowPaused(pid: pid, cursor: cursor),
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                       !PasteboardBorrow.holdsConcealedContent else { return }
                 Task { [weak self] in
                     await self?.fetchSelectionWithoutAX(from: front, downChangeCount: downChangeCount,
-                                                        anchor: anchor, generation: generation)
+                                                        anchor: anchor, generation: generation, cursor: cursor)
                 }
             }
         }
@@ -576,7 +588,7 @@ final class SelectionTranslateController {
     /// 2. 否则借剪贴板：前台 App 的「拷贝」菜单项可用才动手（先按菜单项、不灵再合成 ⌘C）；
     ///    找不到菜单项就作罢 —— 这条路径一天会走很多次，没有选区时合成按键会响提示音。
     private func fetchSelectionWithoutAX(from app: NSRunningApplication, downChangeCount: Int?,
-                                         anchor: CGRect?, generation: Int) async {
+                                         anchor: CGRect?, generation: Int, cursor: SelectionCursorKind) async {
         let pid = app.processIdentifier
         let bundle = app.bundleIdentifier ?? "?"
         if let downChangeCount, let copied = await Self.textCopiedByApp(since: downChangeCount) {
@@ -590,18 +602,34 @@ final class SelectionTranslateController {
             "auto borrow in \(bundle, privacy: .public): \(outcome.logDescription, privacy: .public)")
         switch outcome {
         case .copied(let raw, let method):
-            notTextStrikes[pid] = nil
+            borrowPause.recordText(pid: pid)
             present(raw, anchor: anchor, generation: generation, route: method == .menu ? .menuCopy : .keystrokeCopy)
         case .notText:
-            let strikes = notTextStrikes[pid, default: 0] + 1
-            notTextStrikes[pid] = strikes
-            if strikes == Self.notTextLimit {
+            let key = SelectionBorrowPause.Key(pid: pid, window: SelectionText.focusedWindowTitle(pid: pid))
+            if borrowPause.recordNotText(key, cursor: cursor, now: Date()) {
                 SelectionTranslateLog.selection.notice(
-                    "auto borrow off in \(bundle, privacy: .public) for this run: \(strikes) non-text copies in a row")
+                    "auto borrow paused in this window of \(bundle, privacy: .public): \(SelectionBorrowPause.limit) non-text copies in a row")
             }
         case .noMenuItem, .disabled, .nothingCopied:
             break
         }
+    }
+
+    private static let iBeamImageData = NSCursor.iBeam.image.tiffRepresentation
+
+    /// 此刻屏幕上的光标（别的 App 的也读得到）。先比尺寸和热点，一样才比图。
+    private static func currentCursor() -> SelectionCursorKind {
+        guard let current = NSCursor.currentSystem else { return .unknown }
+        let iBeam = NSCursor.iBeam
+        guard current.image.size == iBeam.image.size, current.hotSpot == iBeam.hotSpot else { return .other }
+        return current.image.tiffRepresentation == iBeamImageData ? .iBeam : .other
+    }
+
+    /// 这个 App 的当前窗口是不是在暂停借剪贴板（`SelectionBorrowPause`）。
+    private func isBorrowPaused(pid: pid_t, cursor: SelectionCursorKind) -> Bool {
+        guard cursor != .iBeam, borrowPause.hasEntries(pid: pid) else { return false }
+        let key = SelectionBorrowPause.Key(pid: pid, window: SelectionText.focusedWindowTitle(pid: pid))
+        return borrowPause.isPaused(key, cursor: cursor, now: Date())
     }
 
     /// 借剪贴板 / App 自己复制拿到的文字：等待期间又有了新手势（又选了一段 / 点走了）就作废；

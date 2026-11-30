@@ -199,6 +199,7 @@ targets:
       - path: Sources/Core/Launcher
       - path: Sources/Modules/Launcher/Logic
       - path: Sources/Modules/SelectionTranslate/SelectionPanelPlacement.swift
+      - path: Sources/Modules/SelectionTranslate/Logic
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.baobox.app.tests
