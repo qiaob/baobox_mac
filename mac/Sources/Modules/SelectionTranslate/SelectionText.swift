@@ -49,16 +49,26 @@ enum SelectionText {
 
     /// 读前台 App 当前焦点元素的选中文字。取不到（没选中 / App 不暴露）返回 nil。
     /// 读焦点元素、读选中文字这两步在 Core 的 `SelectedTextReader`（快速入口也用，不设时限时同原来）。
+    /// `mouse`：自动弹出时鼠标抬起的位置（AppKit 坐标）。网页给的选区位置不可靠（实测 Brave 给 0×0），离鼠标太远就不用它。
     @MainActor
-    static func fetchViaAccessibility() -> SelectionTextResult? {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              let element = SelectedTextReader.focusedElement(pid: app.processIdentifier) else { return nil }
+    static func fetchViaAccessibility(mouse: CGPoint? = nil) -> SelectionTextResult? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        guard let element = SelectedTextReader.focusedElement(pid: app.processIdentifier) else {
+            wakeWebAccessibility(pid: app.processIdentifier)
+            return nil
+        }
+        // 密码框里读到的是圆点。
+        if stringAttribute(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { return nil }
 
         guard let text = SelectedTextReader.selectedText(of: element),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        var result = SelectionTextResult(text: text, anchorRect: selectionBounds(of: element), route: .accessibility)
+        var bounds = selectionBounds(of: element)
+        if let mouse, let rect = bounds, !rect.insetBy(dx: -60, dy: -60).contains(mouse) { bounds = nil }
+        var result = SelectionTextResult(text: text, anchorRect: bounds, route: .accessibility)
         var settable = DarwinBoolean(false)
-        if AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
+        // 网页正文不可写：不给「替换」。
+        if stringAttribute(element, kAXRoleAttribute) != webAreaRole,
+           AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
            settable.boolValue {
             result.editTarget = SelectionEditTarget(pid: app.processIdentifier, element: element, originalText: text)
         }
@@ -100,7 +110,7 @@ enum SelectionText {
             element, kAXBoundsForRangeParameterizedAttribute as CFString, rangeValue, &boundsRef) == .success,
               let boundsRef, CFGetTypeID(boundsRef) == AXValueGetTypeID() else { return nil }
         var quartz = CGRect.zero
-        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &quartz), quartz.width > 0 || quartz.height > 0 else {
+        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &quartz), quartz.width > 0, quartz.height > 0 else {
             return nil
         }
         // AX 给的是 Quartz 坐标（主屏左上原点），翻成 AppKit 坐标（主屏左下原点）。
@@ -109,6 +119,40 @@ enum SelectionText {
                       y: primaryHeight - quartz.minY - quartz.height,
                       width: quartz.width,
                       height: quartz.height)
+    }
+
+    // MARK: - 唤醒浏览器的网页辅助功能
+
+    private static let webAreaRole = "AXWebArea"
+    private static let wakeQueue = DispatchQueue(label: "com.baobox.selection.wakeweb", qos: .utility)
+    @MainActor private static var lastWakeAt: [pid_t: Date] = [:]
+
+    /// Chromium 系浏览器默认不建网页的辅助功能树，问它焦点元素是空的。有人读 App 的 AXRole 它才打开（较轻的一档，
+    /// 不是完整读屏模式），之后一直开到浏览器退出（docs/selection-translate/DESIGN.md §2.2）。
+    /// 照实测有效的步骤做：读 App 的角色，再从前台窗口往下找到网页。后台做，同一个 App 一分钟最多一次。
+    @MainActor
+    private static func wakeWebAccessibility(pid: pid_t) {
+        let now = Date()
+        if let last = lastWakeAt[pid], now.timeIntervalSince(last) < 60 { return }
+        lastWakeAt = lastWakeAt.filter { now.timeIntervalSince($0.value) < 60 }
+        lastWakeAt[pid] = now
+        wakeQueue.async {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 1)
+            _ = stringAttribute(app, kAXRoleAttribute)
+            guard let window = elementAttribute(app, kAXFocusedWindowAttribute) else { return }
+            var pending = [window]
+            var visited = 0
+            while !pending.isEmpty, visited < 400 {
+                let node = pending.removeFirst()
+                visited += 1
+                if stringAttribute(node, kAXRoleAttribute) == webAreaRole {
+                    SelectionTranslateLog.selection.notice("web accessibility awake after \(visited) nodes")
+                    return
+                }
+                pending.append(contentsOf: childElements(of: node))
+            }
+        }
     }
 
     // MARK: - 借剪贴板兜底

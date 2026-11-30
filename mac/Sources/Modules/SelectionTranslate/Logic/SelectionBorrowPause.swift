@@ -1,5 +1,13 @@
 import Foundation
 
+/// 按下鼠标那一刻的光标。「I」形 = 在文字上拖，就是在选文字。
+enum SelectionCursorKind: Equatable {
+    case iBeam
+    case other
+    /// 系统没给（SDK 注明以后的 macOS 会一直返回空）。
+    case unknown
+}
+
 /// 自动弹出借剪贴板时，连续拷出的都不是文字（Finder 选文件、设计软件拖图层）就先停一阵
 /// （docs/selection-translate/DESIGN.md §2.1）。
 ///
@@ -13,11 +21,15 @@ struct SelectionBorrowPause {
     }
 
     static let limit = 3
+    /// 光标明确不是「I」形（拖文件、图片、图层）：停 5 分钟，不影响选文字 —— 「I」形的手势不查也不计。
     static let duration: TimeInterval = 5 * 60
+    /// 读不到光标，分不清是不是在选文字：只停 30 秒。
+    static let unknownCursorDuration: TimeInterval = 30
 
     private struct Entry {
         var strikes: Int
         var lastAt: Date
+        var duration: TimeInterval
     }
     private var entries: [Key: Entry] = [:]
 
@@ -26,16 +38,18 @@ struct SelectionBorrowPause {
         entries.keys.contains { $0.pid == pid }
     }
 
-    func isPaused(_ key: Key, now: Date) -> Bool {
-        guard let entry = entries[key], !Self.isExpired(entry, now: now) else { return false }
+    func isPaused(_ key: Key, cursor: SelectionCursorKind, now: Date) -> Bool {
+        guard cursor != .iBeam, let entry = entries[key], !Self.isExpired(entry, now: now) else { return false }
         return entry.strikes >= Self.limit
     }
 
     /// 又拷出一次非文字。返回 true = 正好从这一次起停。
-    mutating func recordNotText(_ key: Key, now: Date) -> Bool {
+    mutating func recordNotText(_ key: Key, cursor: SelectionCursorKind, now: Date) -> Bool {
+        guard cursor != .iBeam else { return false }
         entries = entries.filter { !Self.isExpired($0.value, now: now) }
         let strikes = (entries[key]?.strikes ?? 0) + 1
-        entries[key] = Entry(strikes: strikes, lastAt: now)
+        entries[key] = Entry(strikes: strikes, lastAt: now,
+                             duration: cursor == .unknown ? Self.unknownCursorDuration : Self.duration)
         return strikes == Self.limit
     }
 
@@ -45,6 +59,6 @@ struct SelectionBorrowPause {
     }
 
     private static func isExpired(_ entry: Entry, now: Date) -> Bool {
-        now.timeIntervalSince(entry.lastAt) >= duration
+        now.timeIntervalSince(entry.lastAt) >= entry.duration
     }
 }
