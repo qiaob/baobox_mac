@@ -82,11 +82,8 @@ final class SelectionTranslateController {
     /// 借剪贴板路径上次弹出的文字。终端里的选区会一直留着，之后拖窗口之类的拖动会把它再拷出来一次 ——
     /// 同一段就不再弹，直到一次普通单击（通常会清掉选区）。
     private var lastBorrowedText = ""
-    /// 自动弹出借剪贴板时连续拷出文件 / 图片（不是文字）的次数，按 App 记。连续 `notTextLimit` 次
-    /// （Finder 选文件、设计软件拖图层）就本次运行内不再对它借；拷到一次文字就清零 ——
-    /// 浏览器里偶尔选到一张图不该把整个浏览器拉黑（以前一次就拉黑，GitHub 上选到图后 Brave 再也不弹）。
-    private var notTextStrikes: [pid_t: Int] = [:]
-    private static let notTextLimit = 3
+    /// 自动弹出借剪贴板时连续拷出文件 / 图片（不是文字）就先停一阵，按 App + 窗口记。
+    private var borrowPause = SelectionBorrowPause()
 
     /// 原文长度上限：超长段落截断，避免把整篇文章塞进翻译会话。
     private static let maxCharacters = 8000
@@ -167,6 +164,7 @@ final class SelectionTranslateController {
                 "manual borrow in \(front.bundleIdentifier ?? "?", privacy: .public): \(summary, privacy: .public)")
             guard let self else { return }
             if case .copied(let text, let method) = outcome {
+                self.borrowPause.recordText(pid: front.processIdentifier)
                 let route: SelectionTextResult.Route = method == .menu ? .menuCopy : .keystrokeCopy
                 completion(SelectionTextResult(text: text, anchorRect: anchor, route: route))
             } else {
@@ -558,7 +556,7 @@ final class SelectionTranslateController {
                 }
                 // AX 读不到（很多终端、部分自绘界面）：满足设计文档 §2 的条件才借剪贴板。
                 guard selectionGesture, SelectionTranslateSettings.copyFallback,
-                      self.notTextStrikes[pid, default: 0] < Self.notTextLimit,
+                      !self.isBorrowPaused(pid: pid),
                       NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                       !PasteboardBorrow.holdsConcealedContent else { return }
                 Task { [weak self] in
@@ -590,18 +588,24 @@ final class SelectionTranslateController {
             "auto borrow in \(bundle, privacy: .public): \(outcome.logDescription, privacy: .public)")
         switch outcome {
         case .copied(let raw, let method):
-            notTextStrikes[pid] = nil
+            borrowPause.recordText(pid: pid)
             present(raw, anchor: anchor, generation: generation, route: method == .menu ? .menuCopy : .keystrokeCopy)
         case .notText:
-            let strikes = notTextStrikes[pid, default: 0] + 1
-            notTextStrikes[pid] = strikes
-            if strikes == Self.notTextLimit {
+            let key = SelectionBorrowPause.Key(pid: pid, window: SelectionText.focusedWindowTitle(pid: pid))
+            if borrowPause.recordNotText(key, now: Date()) {
                 SelectionTranslateLog.selection.notice(
-                    "auto borrow off in \(bundle, privacy: .public) for this run: \(strikes) non-text copies in a row")
+                    "auto borrow paused in this window of \(bundle, privacy: .public): \(SelectionBorrowPause.limit) non-text copies in a row")
             }
         case .noMenuItem, .disabled, .nothingCopied:
             break
         }
+    }
+
+    /// 这个 App 的当前窗口是不是在暂停借剪贴板（`SelectionBorrowPause`）。
+    private func isBorrowPaused(pid: pid_t) -> Bool {
+        guard borrowPause.hasEntries(pid: pid) else { return false }
+        let key = SelectionBorrowPause.Key(pid: pid, window: SelectionText.focusedWindowTitle(pid: pid))
+        return borrowPause.isPaused(key, now: Date())
     }
 
     /// 借剪贴板 / App 自己复制拿到的文字：等待期间又有了新手势（又选了一段 / 点走了）就作废；

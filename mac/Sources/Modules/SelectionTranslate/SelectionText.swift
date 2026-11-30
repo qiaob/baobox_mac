@@ -128,8 +128,8 @@ enum SelectionText {
         case disabled
         /// 按了「拷贝」但剪贴板没变（或拷到的只有空白）。
         case nothingCopied
-        /// 拷到的是文件 / 图片：不是在选文字。
-        case notText
+        /// 拷到的是文件 / 图片：不是在选文字。带上剪贴板里的类型名，写日志用。
+        case notText(types: [String])
 
         /// 写日志用：不带选中的文字本身。
         var logDescription: String {
@@ -138,7 +138,7 @@ enum SelectionText {
             case .noMenuItem: return "no copy menu item"
             case .disabled: return "copy disabled"
             case .nothingCopied: return "nothing copied"
-            case .notText: return "not text"
+            case .notText(let types): return "not text (\(types.joined(separator: ", ")))"
             }
         }
     }
@@ -190,8 +190,8 @@ enum SelectionText {
             return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .nothingCopied : .copied(text, method)
         case .unchanged:
             return .nothingCopied
-        case .notText:
-            return .notText
+        case .notText(let types):
+            return .notText(types: types)
         }
     }
 
@@ -242,6 +242,12 @@ enum SelectionText {
             return false
         }
         return (ref as? Bool) ?? false
+    }
+
+    /// 前台窗口的标题（浏览器里是当前网页的标题）。读不到为空串。
+    static func focusedWindowTitle(pid: pid_t) -> String {
+        guard let window = elementAttribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute) else { return "" }
+        return stringAttribute(window, kAXTitleAttribute) ?? ""
     }
 
     private static func stringAttribute(_ element: AXUIElement, _ name: String) -> String? {

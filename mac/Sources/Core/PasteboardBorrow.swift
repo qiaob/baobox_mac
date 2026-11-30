@@ -13,8 +13,8 @@ enum PasteboardBorrow {
         case text(String)
         /// 剪贴板没变：App 没拷任何东西（没有选区，或「拷贝」没触发成功）。
         case unchanged
-        /// 拷到了，但不是一段文字（文件、图片…）。
-        case notText
+        /// 拷到了，但不是一段文字（文件、图片…）。带上剪贴板里的类型名（不含内容），写日志用。
+        case notText(types: [String])
     }
 
     /// 借用开始前同步发出。剪贴板监听借此先轮询一次，把「借用前用户刚复制、还没轮询到」的
@@ -114,12 +114,16 @@ enum PasteboardBorrow {
     private static func read(_ pasteboard: NSPasteboard, allowImages: Bool) async -> Result {
         for attempt in 0..<3 {
             let types = Set(pasteboard.types ?? [])
-            if types.contains(.fileURL) || types.contains(legacyFilenamesType) { return .notText }
-            if !allowImages, !types.isDisjoint(with: imageTypes) { return .notText }
+            if types.contains(.fileURL) || types.contains(legacyFilenamesType) { return notText(pasteboard) }
+            if !allowImages, !types.isDisjoint(with: imageTypes) { return notText(pasteboard) }
             if let text = pasteboard.string(forType: .string) { return .text(text) }
             if attempt < 2 { try? await Task.sleep(nanoseconds: 30_000_000) }
         }
-        return .notText
+        return notText(pasteboard)
+    }
+
+    private static func notText(_ pasteboard: NSPasteboard) -> Result {
+        .notText(types: (pasteboard.types ?? []).map(\.rawValue))
     }
 
     private static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
