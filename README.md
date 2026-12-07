@@ -470,7 +470,7 @@ python3 -c "import json;json.load(open('mac/Sources/Resources/Localizable.xcstri
 
 ```
 mac/Sources/
-├── App/                    # BaoboxApp, AppDelegate, StatusItemController
+├── App/                    # BaoboxMain, AppDelegate, StatusItemController
 ├── Core/                   # shared infrastructure
 │   ├── ToolModule.swift        # the tool protocol (the heart of the framework)
 │   ├── ToolRegistry.swift      # registration order = menu order

@@ -381,7 +381,7 @@ python3 -c "import json;json.load(open('mac/Sources/Resources/Localizable.xcstri
 
 ```
 mac/Sources/
-├── App/                    # BaoboxApp、AppDelegate、StatusItemController
+├── App/                    # BaoboxMain、AppDelegate、StatusItemController
 ├── Core/                   # 共享基础设施
 │   ├── ToolModule.swift        # 工具模块协议（框架核心）
 │   ├── ToolRegistry.swift      # 注册表；注册顺序 = 菜单顺序
