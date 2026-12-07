@@ -200,6 +200,9 @@ targets:
       - path: Sources/Modules/Launcher/Logic
       - path: Sources/Modules/SelectionTranslate/SelectionPanelPlacement.swift
       - path: Sources/Modules/SelectionTranslate/Logic
+      - path: Sources/Modules/FocusHealth/FocusHealthModels.swift
+      - path: Sources/Modules/FocusHealth/ReminderScheduler.swift
+      - path: Sources/Modules/FocusHealth/PresenceTracker.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.baobox.app.tests

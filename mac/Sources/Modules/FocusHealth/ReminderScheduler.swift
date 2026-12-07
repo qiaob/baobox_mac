@@ -53,7 +53,7 @@ enum ReminderScheduler {
                     if allowed {
                         if progress >= item.intervalSeconds {
                             events.append(.due(item.id))
-                        } else if item.style == .rest, !state.warned, item.intervalSeconds > warnLead * 2,
+                        } else if item.style == .rest, input.present, !state.warned, item.intervalSeconds > warnLead * 2,
                                   progress >= item.intervalSeconds - warnLead {
                             state.warned = true
                             events.append(.warn(item.id))

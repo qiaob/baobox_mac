@@ -14,8 +14,6 @@ final class FocusHealthController: ObservableObject {
     /// 通知来源 id（宠物设置里的逐来源开关同名）。
     static let source = "focus"
 
-    /// 键鼠空闲超过这么久算离开（看视频除外）。
-    private static let presenceIdle: TimeInterval = 120
     /// 休息画面项顺延超过这么久，解除后降级为宠物提醒。
     private static let downgradeAfter: TimeInterval = 45 * 60
     private static let bubbleSnooze: TimeInterval = 10 * 60
@@ -45,11 +43,12 @@ final class FocusHealthController: ObservableObject {
     private var lastTick = Date()
     private var tickCount = 0
     private(set) var present = true
-    private var awayActive = false
-    private var lastIdle: TimeInterval = 0
+    private var presence = PresenceTracker()
+    /// 刚收到锁屏 / 切换用户通知的时刻：2 秒内以通知为准，之后每跳同步 `CGSessionCopyCurrentDictionary` 兜底。
+    private var lockNoticeAt = Date.distantPast
+    private var sessionNoticeAt = Date.distantPast
     private var videoCheckedAt = Date.distantPast
     private var videoCached = false
-    private var sleepStartedAt: Date?
     /// 专注期间到点、被顺延的项：专注结束时并进休息。
     private var deferredDuringFocus: Set<String> = []
     /// 上一次真的提醒（气泡 / 轻提醒 / 休息画面）的时刻：统一节拍的最小间隔从这儿算（REQUIREMENTS.md §7）。
@@ -58,7 +57,7 @@ final class FocusHealthController: ObservableObject {
     private var avoidanceCached = false
     private var dirty = false
     private var lastSave = Date.distantPast
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     // MARK: - 生命周期
 
@@ -87,6 +86,10 @@ final class FocusHealthController: ObservableObject {
             }
         }
 
+        let sessionState = ScreenLock.sessionState()
+        presence = PresenceTracker(screenLocked: sessionState.locked,
+                                   sessionInactive: sessionState.sessionInactive, now: now)
+        present = presence.present
         lastTick = now
         statusItem.menuItems = { FocusHealthMenu.items(includeSettings: true) }
         observeSystem()
@@ -101,32 +104,109 @@ final class FocusHealthController: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        for (center, token) in observers { center.removeObserver(token) }
+        observers = []
         stage.forceTeardown()
         saveNow(sync: true)
     }
 
     private func observeSystem() {
-        let center = NSWorkspace.shared.notificationCenter
-        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
-                                            queue: .main) { _ in
+        let workspace = NSWorkspace.shared.notificationCenter
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
+                                                           queue: .main) { _ in
             MainActor.assumeIsolated { FocusHealthController.shared.systemWillSleep() }
-        })
-        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
-                                            queue: .main) { _ in
+        }))
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                           queue: .main) { _ in
             MainActor.assumeIsolated { FocusHealthController.shared.systemDidWake() }
-        })
+        }))
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
+                                                           object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { FocusHealthController.shared.sessionDidResignActive() }
+        }))
+        observers.append((workspace, workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
+                                                           object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { FocusHealthController.shared.sessionDidBecomeActive() }
+        }))
+        let distributed = DistributedNotificationCenter.default()
+        observers.append((distributed, distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"),
+                                                               object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { FocusHealthController.shared.screenDidLock() }
+        }))
+        observers.append((distributed, distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"),
+                                                               object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { FocusHealthController.shared.screenDidUnlock() }
+        }))
     }
 
     private func systemWillSleep() {
-        sleepStartedAt = Date()
+        let now = Date()
+        presence.setSleeping(true, now: now)
+        present = presence.present
         saveNow(sync: true)
     }
 
-    /// 睡眠期间不计时；醒来按睡眠时长套用自然休息（需求 §3）。
+    /// 睡眠期间不计时；醒来如果已解锁，按整段离开时长套用自然休息；若醒来仍在锁屏界面（如 Dark Wake / 掀盖未解锁），
+    /// 保持休息状态，等到真正解锁再结算（需求 §3）。
     private func systemDidWake() {
         let now = Date()
-        if let start = sleepStartedAt { applyAway(span: now.timeIntervalSince(start), now: now) }
-        sleepStartedAt = nil
+        let state = ScreenLock.sessionState()
+        var settled: TimeInterval?
+        if now.timeIntervalSince(lockNoticeAt) >= 2,
+           let span = presence.setScreenLocked(state.locked, now: now) {
+            settled = span
+        }
+        if now.timeIntervalSince(sessionNoticeAt) >= 2,
+           let span = presence.setSessionInactive(state.sessionInactive, now: now) {
+            settled = max(settled ?? 0, span)
+        }
+        if let span = presence.setSleeping(false, now: now) {
+            settled = max(settled ?? 0, span)
+        }
+        if let span = settled { applyAway(span: span, now: now) }
+        present = presence.present
+        lastTick = now
+    }
+
+    /// 锁屏默认休息：立刻记为离开，停掉健康提醒计时、不弹提醒（需求 §3）。
+    private func screenDidLock() {
+        let now = Date()
+        lockNoticeAt = now
+        presence.setScreenLocked(true, now: now)
+        present = presence.present
+        stage.screenDidLock()
+        Self.log.info("screen locked: treating as rest")
+        saveNow(sync: false)
+    }
+
+    /// 解锁回到桌面：把整段锁屏（以及之前连着的空闲 / 睡眠）按自然休息结算。
+    private func screenDidUnlock() {
+        let now = Date()
+        lockNoticeAt = now
+        var settled: TimeInterval?
+        if let span = presence.setSleeping(false, now: now) { settled = span }
+        if let span = presence.setScreenLocked(false, now: now) { settled = max(settled ?? 0, span) }
+        if let span = settled { applyAway(span: span, now: now) }
+        present = presence.present
+        lastTick = now
+        stage.screenDidUnlock()
+    }
+
+    private func sessionDidResignActive() {
+        let now = Date()
+        sessionNoticeAt = now
+        presence.setSessionInactive(true, now: now)
+        present = presence.present
+        saveNow(sync: false)
+    }
+
+    private func sessionDidBecomeActive() {
+        let now = Date()
+        sessionNoticeAt = now
+        if let span = presence.setSessionInactive(false, now: now) {
+            applyAway(span: span, now: now)
+        }
+        present = presence.present
         lastTick = now
     }
 
@@ -151,26 +231,30 @@ final class FocusHealthController: ObservableObject {
             let input = SchedulerInput(now: now, dt: dt, present: present,
                                        inWorkHours: FocusHealthSettings.workHours.contains(now))
             let events = ReminderScheduler.advance(items, runtime: &runtime, input: input)
-            dirty = true
+            if present { dirty = true }
             if !events.isEmpty { handle(events, now: now) }
         }
         updateStatusItem(now)
         if dirty, now.timeIntervalSince(lastSave) >= 30 { saveNow(sync: false) }
     }
 
-    /// 在电脑前 = 空闲不到 2 分钟，或别的程序在阻止屏幕休眠（看视频）。离开后回来套用自然休息。
+    /// 在电脑前 = 没锁屏、当前用户在前台、没睡眠，且（空闲不到 2 分钟或正在看视频）。锁屏 / 离开回来套用自然休息。
     private func updatePresence(_ now: Date) {
-        let idle = UserActivity.secondsSinceInput()
-        var isPresent = idle < Self.presenceIdle
-        if !isPresent { isPresent = videoPlaying(now) }
-        if !isPresent {
-            awayActive = true
-        } else if awayActive, idle < 5 {
-            awayActive = false
-            applyAway(span: lastIdle, now: now)
+        let state = ScreenLock.sessionState()
+        let locked = now.timeIntervalSince(lockNoticeAt) < 2 ? presence.screenLocked : state.locked
+        let inactive = now.timeIntervalSince(sessionNoticeAt) < 2 ? presence.sessionInactive : state.sessionInactive
+        let wasLocked = presence.screenLocked
+        if let span = presence.tick(now: now, screenLocked: locked, sessionInactive: inactive,
+                                    idleSeconds: UserActivity.secondsSinceInput(),
+                                    videoPlaying: { self.videoPlaying(now) }) {
+            applyAway(span: span, now: now)
         }
-        lastIdle = idle
-        present = isPresent
+        if !wasLocked && presence.screenLocked {
+            stage.screenDidLock()
+        } else if wasLocked && !presence.screenLocked {
+            stage.screenDidUnlock()
+        }
+        present = presence.present
     }
 
     /// 问 powerd 有没有别的进程在阻止屏幕休眠；跨进程，10 秒问一次。
@@ -419,6 +503,7 @@ final class FocusHealthController: ObservableObject {
         // 专注中、休息中、休息画面在场：顺延（专注期间的记下来，结束时并进休息）。
         if session.phase == .focusing || session.inBreak || stage.isBusy {
             for item in due {
+                if runtime[item.id]?.deferredSince == nil { dirty = true }
                 ReminderScheduler.markDeferred(item.id, runtime: &runtime, now: now)
                 if session.phase == .focusing { deferredDuringFocus.insert(item.id) }
             }
