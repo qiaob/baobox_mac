@@ -34,7 +34,7 @@ Mac 不链接这些 Rust 代码，共享的是规格与算法。
 ## 架构（框架先行，加工具 = 加模块）
 
 ```
-BaoboxApp(@main, Settings scene)
+BaoboxMain(@main，纯 AppKit 入口；不用 SwiftUI App —— 否则主菜单归 SwiftUI 管，「编辑」菜单会被换掉、⌘V 失灵)
 └─ AppDelegate                      # Sources/App/AppDelegate.swift —— 注册所有模块 + 主菜单
    ├─ ToolRegistry                  # 模块注册表；registry.register(...) 的顺序 = 菜单顺序
    ├─ StatusItemController          # Sources/App/ —— 菜单栏 NSStatusItem，menuNeedsUpdate 重建菜单

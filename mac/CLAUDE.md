@@ -59,7 +59,7 @@ xcodebuild -scheme Baobox build
 ## 目录与文件
 
 ```
-Sources/App/         BaoboxApp、AppDelegate（装配所有模块）、StatusItemController
+Sources/App/         BaoboxMain（纯 AppKit 入口）、AppDelegate（装配所有模块）、StatusItemController
 Sources/Core/        ToolModule / ToolRegistry / HotkeyCenter / Permissions /
                      Geometry / L10n / TextRecognizer / QRCodeGenerator …
 Sources/Settings/    设置窗口

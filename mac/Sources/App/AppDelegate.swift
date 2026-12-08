@@ -2,9 +2,10 @@ import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// 当前实例。SwiftUI 的 @NSApplicationDelegateAdaptor 下，`NSApp.delegate` 是 SwiftUI 自己的转发对象，
-    /// `NSApp.delegate as? AppDelegate` 永远是 nil（2026-11-06 用同样入口写法的小程序实测）——
-    /// 宠物环形菜单的工具捷径与「设置」因此一直失灵。要拿注册表就用这个。
+    /// 当前实例。要拿注册表就用这个。
+    /// （入口还是 SwiftUI `App` + @NSApplicationDelegateAdaptor 的时候，`NSApp.delegate` 是 SwiftUI 自己的转发对象，
+    /// `NSApp.delegate as? AppDelegate` 永远是 nil，宠物环形菜单的工具捷径与「设置」因此失灵过；
+    /// 现在入口是纯 AppKit 的 `BaoboxMain`，照旧走这个静态引用。）
     private(set) static weak var shared: AppDelegate?
 
     let registry = ToolRegistry()
@@ -74,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// LSUIElement 应用默认没有主菜单，而 ⌘X/⌘C/⌘V/⌘A/⌘Z 这些标准编辑命令依赖主菜单
     /// Edit 项的 key equivalent —— 不建的话，设置页的文件名模板输入框、剪贴板面板的搜索框
     /// 都无法复制粘贴。菜单本身在 LSUIElement 下不可见，只作为 key equivalent 的挂载点。
+    ///
+    /// 这份菜单能一直留着，靠的是入口不用 SwiftUI 的 `App`（见 `BaoboxMain`）：SwiftUI 管主菜单时会把它换掉。
     private func installMainMenu() {
         let mainMenu = NSMenu()
 

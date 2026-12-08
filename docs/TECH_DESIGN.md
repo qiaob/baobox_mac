@@ -10,7 +10,7 @@
 ## 0. 总体架构
 
 ```
-┌─ BaoboxApp (SwiftUI @main, Settings scene)
+┌─ BaoboxMain (@main，纯 AppKit 入口；2026-12 起不用 SwiftUI App，见 ToolsMacApp.swift)
 │   └─ AppDelegate (NSApplicationDelegate)
 │       ├─ ToolRegistry ──── 注册 ────┐
 │       ├─ StatusItemController       │  每个工具 = 一个 ToolModule
@@ -37,7 +37,7 @@
 
 ```
 project.yml                          # XcodeGen 配置（macOS 14+, LSUIElement, 非沙盒）
-Sources/App/BaoboxApp.swift        # 入口，Settings scene
+Sources/App/ToolsMacApp.swift      # 入口 BaoboxMain（纯 AppKit）
 Sources/App/AppDelegate.swift        # 注册模块 → activateAll → 状态栏 → 引导
 Sources/Core/ToolModule.swift        # ToolModule 协议 + HotkeyDefinition
 Sources/Core/ToolRegistry.swift      # 模块注册表

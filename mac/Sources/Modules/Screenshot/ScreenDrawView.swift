@@ -126,14 +126,23 @@ final class ScreenDrawView: NSView {
         case 0x33: // ⌫ —— 只清笔迹，人还在标注模式里
             controller?.clearAll()
         default:
-            let flags = event.modifierFlags
-            if flags.contains(.command),
-               event.charactersIgnoringModifiers?.lowercased() == "z" {
-                if flags.contains(.shift) { redo() } else { undo() }
-                return
-            }
             super.keyDown(with: event)
         }
+    }
+
+    /// ⌘Z / ⇧⌘Z 撤销重做。必须在这里拦，不能放 `keyDown`：带 ⌘ 的键先问 key 窗口的视图树、再问主菜单，
+    /// 主菜单「编辑」里的「撤销 / 重做」即使是灰的也会把键吃掉，事件到不了 `keyDown`（2026-12-07 探针实测；
+    /// 截图遮罩 `CaptureOverlayView` 是同样的写法）。文字编辑中不拦，让输入框自己的撤销生效。
+    /// 只在画布是 key 窗口时拦（和原来放在 `keyDown` 里时一样）：穿透态下画布还在屏幕上，
+    /// 别的 Baobox 窗口里的 ⌘Z 不该撤销笔迹。
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if textEditor == nil, window?.isKeyWindow == true,
+           event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "z" {
+            if event.modifierFlags.contains(.shift) { redo() } else { undo() }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     // MARK: - 编辑
