@@ -21,8 +21,31 @@ enum ScreenLock {
 
     /// 屏幕现在锁着没有（登录会话信息里的 `CGSSessionScreenIsLocked`）。
     static var isLocked: Bool {
-        guard let info = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
-        if let flag = info["CGSSessionScreenIsLocked"] as? Bool { return flag }
-        return (info["CGSSessionScreenIsLocked"] as? Int) == 1
+        sessionState().locked
+    }
+
+    /// 当前登录会话不在控制台上（快速切换到了别的 macOS 用户：`kCGSSessionOnConsoleKey`）。
+    static var isSessionInactive: Bool {
+        sessionState().sessionInactive
+    }
+
+    /// 一次查询拿到锁屏与控制台会话状态（`CGSSessionScreenIsLocked` 与 `kCGSSessionOnConsoleKey`）。
+    static func sessionState() -> (locked: Bool, sessionInactive: Bool) {
+        guard let info = CGSessionCopyCurrentDictionary() as? [String: Any] else { return (false, false) }
+        let locked: Bool
+        if let flag = info["CGSSessionScreenIsLocked"] as? Bool {
+            locked = flag
+        } else {
+            locked = (info["CGSSessionScreenIsLocked"] as? Int) == 1
+        }
+        let sessionInactive: Bool
+        if let onConsole = info["kCGSSessionOnConsoleKey"] as? Bool {
+            sessionInactive = !onConsole
+        } else if let onConsole = info["kCGSSessionOnConsoleKey"] as? Int {
+            sessionInactive = onConsole == 0
+        } else {
+            sessionInactive = false
+        }
+        return (locked, sessionInactive)
     }
 }

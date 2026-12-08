@@ -51,12 +51,12 @@ shows as a bubble that stays until you dismiss it, once a day, within 4 hours af
 
 ### How time is counted
 
-- **Time at the computer**: counts only while you're at the computer (keyboard or mouse used in the last 2 minutes, or a
-  video or slideshow playing). Time away doesn't count.
-- **Clock time**: follows the clock. If you're away when it's due, it waits until you're back.
+- **Time at the computer**: counts only while the screen is unlocked and you're at the computer (keyboard or mouse used in the last 2 minutes, or a
+  video or slideshow playing). Locking the screen or stepping away pauses it immediately.
+- **Clock time**: follows the clock. If you're away or the screen is locked when it's due, it waits until you're back and unlocked.
 - **Being away from the computer counts as done**: after you've been away long enough, the item counts as done and starts
-  over (5 minutes for pet reminders, at least 2 minutes for break screens and light nudges). Sleep counts too. Watching a
-  video doesn't count as away.
+  over (5 minutes for pet reminders, at least 2 minutes for break screens and light nudges). Locking the screen, switching users, and sleep count as rest too. Watching a
+  video while unlocked doesn't count as away.
 - **Work hours only**: these reminders only appear within your work hours (9:00–18:00 on workdays by default).
 
 ### One rhythm

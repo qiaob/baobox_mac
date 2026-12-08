@@ -130,9 +130,15 @@ final class BreakStageController {
         waitForQuietInput()
     }
 
-    /// 正在拖拽 / 按着鼠标 / 打字：等这一下结束（最多 15 秒）再出来。
+    /// 正在拖拽 / 按着鼠标 / 打字：等这一下结束（最多 15 秒）再出来。等待期间锁屏了就取消出场。
     private func waitForQuietInput() {
         guard phase == .waiting else { return }
+        if ScreenLock.isLocked {
+            Self.log.info("break cancelled while waiting: screen is locked")
+            completion = nil
+            cleanup()
+            return
+        }
         if UserActivity.isBusyWithInput(), Date().timeIntervalSince(waitStarted) < Self.inputWait {
             let current = generation
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -364,6 +370,31 @@ final class BreakStageController {
         requestFinish(outcome)
     }
 
+    /// 锁屏通知：等待出场中的休息画面取消；正在等指纹确认时用户自己锁了屏，算已锁定，直接撤下遮罩。
+    func screenDidLock() {
+        guard isBusy else { return }
+        switch phase {
+        case .waiting:
+            Self.log.info("break cancelled on screen lock while waiting")
+            completion = nil
+            cleanup()
+        case .confirming where !identitySettled:
+            Self.log.info("break end: screen locked manually during confirmation; tearing down")
+            identitySettled = true
+            let outcome = confirmOutcome
+            endConfirm()
+            finish(outcome)
+        default:
+            break
+        }
+    }
+
+    /// 解锁通知：全屏休息画面还在场时重新拉回展示模式。
+    func screenDidUnlock() {
+        guard kioskObserver != nil, !ScreenLock.isLocked else { return }
+        assertKiosk()
+    }
+
     /// 到点 / 跳过 / 外面要撤：全屏遮罩在场、要确认本人的先等 Touch ID，否则直接结束。
     private func requestFinish(_ outcome: BreakOutcome) {
         guard mustConfirm, phase == .flyingIn || phase == .resting || phase == .celebrating else {
@@ -376,6 +407,12 @@ final class BreakStageController {
     /// 遮罩留着，卡片换成「确认是你本人」，暗幕和舞台降到 1000 以下：Touch ID 对话框（coreautha，1000 层，
     /// 2026-11-08 探针实测）排到最上面。30 秒没人确认就锁屏。截止看门狗顺延，遮罩到点一定撤。
     private func startConfirm(_ outcome: BreakOutcome) {
+        if ScreenLock.isLocked {
+            Self.log.info("break end: screen already locked; skipping Touch ID confirmation")
+            identitySettled = true
+            finish(outcome)
+            return
+        }
         phase = .confirming
         // 可能从「休息中」甚至「飞过去」直接进来（长按跳过、外面要撤）：这里也要发，宠物才会站起来面向你。
         loan?.cue(.attentive)
@@ -546,8 +583,10 @@ final class BreakStageController {
         guard isBusy else { return }
         if mustConfirm, phase != .idle, phase != .waiting {
             identitySettled = true
-            Self.log.info("break torn down without confirmation; locking the screen first")
-            ScreenLock.lockNow()
+            if !ScreenLock.isLocked {
+                Self.log.info("break torn down without confirmation; locking the screen first")
+                ScreenLock.lockNow()
+            }
         }
         let outcome = pendingOutcome ?? .skipped
         cleanup()
@@ -579,6 +618,7 @@ final class BreakStageController {
     }
 
     private func assertKiosk() {
+        guard !ScreenLock.isLocked else { return }
         NSApp.activate(ignoringOtherApps: true)
         if NSApp.presentationOptions != Self.kioskOptions { NSApp.presentationOptions = Self.kioskOptions }
         stageWindow?.makeKey()

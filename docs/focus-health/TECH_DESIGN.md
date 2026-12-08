@@ -8,7 +8,8 @@
 |---|---|
 | `FocusHealthModels.swift` | 提醒项、预置、各项计时进度、专注会话、工作时间、强度（纯 Foundation，可单测） |
 | `ReminderScheduler.swift` | 计时推进、到点 / 预告判定、自然休息、推迟（纯函数，可单测） |
-| `FocusHealthController.swift` | 主线程编排：1 秒心跳、人在不在、睡眠唤醒、避让、发提醒、专注—休息循环、落盘 |
+| `PresenceTracker.swift` | 人在不在电脑前的状态机：锁屏 / 切换用户 / 睡眠默认休息、键鼠空闲、看视频、自然休息跨度合并（纯 Foundation，可单测） |
+| `FocusHealthController.swift` | 主线程编排：1 秒心跳、人在不在、锁屏 / 睡眠唤醒、避让、发提醒、专注—休息循环、落盘 |
 | `FocusHealthStore.swift` | `items.json` / `state.json` / `history.jsonl` 读写（后台串行队列，退出时同步写） |
 | `FocusHistory.swift` | 专注历史的记录、一行一条的编解码、去重合并、400 天裁剪（纯 Foundation，见 `HISTORY.md`） |
 | `FocusHistoryStats.swift` | 今天 / 本周 / 连续天数（纯函数，见 `HISTORY.md` §3） |
@@ -24,10 +25,10 @@
 ## 2. 心跳与计时
 
 - 主线程 `Timer` 每秒一跳（菜单栏倒计时要秒级），加进 `.common` 模式（菜单打开时也走）。每跳只做算术与一次 HID 空闲查询；dt 取与上一跳的间隔，封顶 5 秒（睡眠回来不会一口气累加几小时）。
-- 在电脑前：`UserActivity.secondsSinceInput() < 120`，或 `otherProcessPreventsDisplaySleep()`（`IOPMCopyAssertionsByProcess`，排除自己的 pid，只在空闲 ≥ 120 秒时查，结果缓存 10 秒）。
-- 离开段：「在电脑前」由真变假时记 `awayActive`；回来（空闲 < 5 秒）时，跨度 = 上一跳的空闲秒数 → `ReminderScheduler.applyAway`。看视频期间一直算在电脑前，不会产生离开段。
-- 睡眠：`NSWorkspace.willSleep / didWake` 记起止，醒来按跨度套用 `applyAway`。
-- 调度纯函数 `advance(items, runtime, input) -> [Event]`，Event 为 `.warn(id)` / `.due(id)`。预告只发一次（`warned`）；到点的项保持到点，直到调用方 `reset` / `snooze`，控制器每跳幂等处理。
+- 在电脑前（`PresenceTracker`）：没锁屏、当前用户会话在控制台上、系统没睡，且（`UserActivity.secondsSinceInput() < 120` 或 `otherProcessPreventsDisplaySleep()`——`IOPMCopyAssertionsByProcess`，排除自己的 pid，只在未锁屏且空闲 ≥ 120 秒时查，结果缓存 10 秒）。
+- 锁屏 / 切换用户 / 睡眠：`DistributedNotificationCenter`（`com.apple.screenIsLocked` / `com.apple.screenIsUnlocked`）+ `NSWorkspace`（`willSleep` / `didWake` / `sessionDidResignActive` / `sessionDidBecomeActive`），并每跳由 `ScreenLock.sessionState()`（`CGSessionCopyCurrentDictionary` 的 `CGSSessionScreenIsLocked` 与 `kCGSSessionOnConsoleKey`）兜底同步。一旦锁屏、切走用户或睡眠，立刻算离开（默认休息）：不再累加活跃时间，不查「看视频」，也不受锁屏界面输密码重置 HID 空闲的影响；醒来若仍在锁屏界面则保持休息，等到真正解锁时把整段连续离开（空闲 + 锁屏 + 睡眠）合并交给 `ReminderScheduler.applyAway` 结算自然休息。解锁后用「距解锁多久」封顶有效空闲，避免 Touch ID / Apple Watch 解锁后旧的 HID 空闲秒数把人立刻判回离开。
+- 离开段（未锁屏仅空闲）：「在电脑前」由真变假时记 `awaySince = now - effectiveIdle`；回来（有效空闲 < 5 秒）时按 `now - awaySince` 套用 `ReminderScheduler.applyAway`。看视频期间一直算在电脑前，不会产生离开段。
+- 调度纯函数 `advance(items, runtime, input) -> [Event]`，Event 为 `.warn(id)` / `.due(id)`。预告只在人在电脑前时发出且每轮只发一次（`warned`）；到点的项保持到点，直到调用方 `reset` / `snooze`，控制器每跳幂等处理。
 
 ## 3. 专注—休息状态机
 
