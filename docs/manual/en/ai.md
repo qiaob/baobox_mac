@@ -149,7 +149,9 @@ The "Add Provider" menu has three groups:
 The Chinese services default to their China endpoints; with an international account, change the address to the international
 one (keys don't work across the two). Volcengine Ark and Tencent Hunyuan need the model service enabled in their consoles
 first. Many of these services' main models think before answering by default; Baobox turns thinking off (or down to the lowest
-level where it can't be turned off) so captions and selection actions stay fast.
+level where it can't be turned off) so captions and selection actions stay fast. MiniMax and StepFun models can't turn
+thinking off: "Test" passes, but very short replies such as captions can be used up by thinking and fall back to the local
+model, so pick another provider for caption translation.
 
 Ollama and LM Studio sit in this pane but run on your own Mac: no key needed, and nothing leaves the Mac. Start Ollama and
 pull a model first; for LM Studio, start the local server in its Developer tab (if you turned on Require Authentication, paste
@@ -162,7 +164,8 @@ LiteLLM, or your company's gateway.
 
 - **Base URL**: required, up to the part before `/v1/messages` — the same address you'd put in Claude Code's
   `ANTHROPIC_BASE_URL`. Leave out `/v1` (Baobox adds `/v1/messages` itself); you'll see a note if it's there.
-- **API key**: sent in the `x-api-key` header; optional when the address points at this Mac (a local LiteLLM, say).
+- **API key**: sent in both the `x-api-key` and `Authorization: Bearer` headers (services differ in which one they read; both go
+  only to the address you entered); optional when the address points at this Mac (a local LiteLLM, say).
 - **Models**: required. If the service lists its models, they show up in the menu once the key is saved; otherwise type one.
 
 Baobox's Claude requests carry two settings that make replies faster (low effort, thinking off). If a service doesn't accept

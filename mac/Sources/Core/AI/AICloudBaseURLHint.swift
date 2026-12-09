@@ -6,7 +6,7 @@ enum AICloudBaseURLHint {
     /// Cloudflare AI Gateway 的地址要填到 `/anthropic` 这一层（Baobox 再拼 `/v1/messages`）。常见的填错是把整条
     /// `…/anthropic/v1/messages` 复制进来，或者只填到网关名。
     static func isCloudflareAnthropicPath(_ path: String) -> Bool {
-        trimmed(path).hasSuffix("/anthropic")
+        trimmed(path).lowercased().hasSuffix("/anthropic")
     }
 
     /// Claude 协议的地址填到 `/v1/messages` 前面那一层（Baobox 再拼 `/v1/messages`）。末尾已经是 `/v1`、`/v1/messages`

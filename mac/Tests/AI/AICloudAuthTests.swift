@@ -21,6 +21,16 @@ final class AICloudAuthTests: XCTestCase {
         XCTAssertEqual(AICloudAuth.apiKeyAndBearer.headers(key: "k1"), ["x-api-key": "k1", "Authorization": "Bearer k1"])
     }
 
+    /// 连「Bearer 」一起粘贴的令牌不会变成 `Bearer Bearer …`。
+    func testPastedBearerPrefixIsStripped() {
+        XCTAssertEqual(AICloudAuth.cloudflareGateway.headers(key: "Bearer tok"), ["cf-aig-authorization": "Bearer tok"])
+        XCTAssertEqual(AICloudAuth.cloudflareGateway.headers(key: "  bearer  tok \n"), ["cf-aig-authorization": "Bearer tok"])
+        XCTAssertEqual(AICloudAuth.bearer.headers(key: "BEARER sk-1"), ["Authorization": "Bearer sk-1"])
+        XCTAssertEqual(AICloudAuth.apiKeyHeader.headers(key: "Bearer"), ["x-api-key": "Bearer"]) // 没有空格就不是前缀
+        XCTAssertEqual(AICloudAuth.bearer.headers(key: "Bearer "), [:])
+        XCTAssertEqual(AICloudAuth.bearer.headers(key: "bearertoken"), ["Authorization": "Bearer bearertoken"])
+    }
+
     func testOpenAICompatibleSendsBearer() {
         XCTAssertEqual(AICloudAuth.bearer.headers(key: "sk-test"), ["Authorization": "Bearer sk-test"])
     }

@@ -14,7 +14,8 @@ enum AICloudAuth: Equatable {
     case apiKeyAndBearer
 
     /// 这次请求要带的鉴权头（头名 → 值）。Key 为空（指向本机的 OpenAI 兼容服务可以不填）时一个都不带。
-    func headers(key: String) -> [String: String] {
+    func headers(key rawKey: String) -> [String: String] {
+        let key = Self.bare(rawKey)
         guard !key.isEmpty else { return [:] }
         switch self {
         case .apiKeyHeader: return ["x-api-key": key]
@@ -22,5 +23,14 @@ enum AICloudAuth: Equatable {
         case .bearer: return ["Authorization": "Bearer \(key)"]
         case .apiKeyAndBearer: return ["x-api-key": key, "Authorization": "Bearer \(key)"]
         }
+    }
+
+    /// 粘贴时连「Bearer 」一起贴进来的（Cloudflare 面板的示例就写着 `cf-aig-authorization: Bearer <令牌>`）去掉前缀，
+    /// 否则发出去是 `Bearer Bearer …`、被当成 Key 无效。前后空白也去掉。
+    static func bare(_ key: String) -> String {
+        // 先只去掉开头的空白再认前缀：只贴了「Bearer 」的，整个去掉之后就是空的，不能先把末尾空格去掉、变成一把叫「Bearer」的 Key。
+        let leading = String(key.drop(while: { $0.isWhitespace }))
+        let rest = leading.lowercased().hasPrefix("bearer ") ? String(leading.dropFirst("bearer ".count)) : leading
+        return rest.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

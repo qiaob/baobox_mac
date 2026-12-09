@@ -416,8 +416,8 @@ struct AISettingsView: View {
             return (L("ai.settings.modelsLoading"), false)
         case .loaded(let count):
             return (L("ai.settings.modelsLoaded \(count)"), false)
-        case .failed(let message):
-            if let url = store.baseURL(of: account), AICloudSettings.isLocalHost(url) {
+        case .failed(let message, let unreachable):
+            if unreachable, let url = store.baseURL(of: account), AICloudSettings.isLocalHost(url) {
                 return (L("ai.settings.modelsFailedLocal"), true)
             }
             return (L("ai.settings.modelsFailed \(message)"), true)

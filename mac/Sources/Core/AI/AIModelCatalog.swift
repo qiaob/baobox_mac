@@ -10,7 +10,8 @@ final class AIModelCatalog: ObservableObject {
         case idle
         case loading
         case loaded(Int)
-        case failed(String)
+        /// `unreachable` = 连不上（断网、超时）：本机服务时提示「启动了吗？」；连上了但被拒（如 LM Studio 开了鉴权、没填令牌）照实说原因。
+        case failed(String, unreachable: Bool)
     }
 
     /// 账号 id → 服务商返回的对话模型（已过滤、常用的排前面）。
@@ -49,14 +50,21 @@ final class AIModelCatalog: ObservableObject {
             let ordered = Self.order(ids, suggested: config.provider.suggestedModels)
             fetched[accountID] = ordered
             statuses[accountID] = .loaded(ordered.count)
-            // 本机服务顺带读每个模型多大（不是 Ollama、读不到就算了）。
-            if AICloudSettings.isLocalHost(config.baseURL) {
+            // 本机服务顺带读每个模型多大（不是 Ollama、读不到就算了）。Claude 协议的和 LM Studio 不可能是 Ollama，不白问。
+            if AICloudSettings.isLocalHost(config.baseURL), config.provider.api == .openAI, config.provider != .lmstudio {
                 localSizes[accountID] = (try? await client.ollamaSizes()) ?? [:]
             }
         } catch is CancellationError {
             statuses[accountID] = .idle
         } catch {
-            statuses[accountID] = .failed(error.localizedDescription)
+            var unreachable = false
+            if let cloud = error as? AICloudError {
+                switch cloud {
+                case .offline, .timeout: unreachable = true
+                default: break
+                }
+            }
+            statuses[accountID] = .failed(error.localizedDescription, unreachable: unreachable)
         }
     }
 

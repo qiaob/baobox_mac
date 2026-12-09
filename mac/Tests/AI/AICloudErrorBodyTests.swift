@@ -27,9 +27,17 @@ final class AICloudErrorBodyTests: XCTestCase {
         XCTAssertEqual(message(#"{"error":[{"code":1},{"code":2,"message":""},{"code":3,"message":"third"}]}"#), "third")
     }
 
+    /// Mistral 把原因放在最外层的 message。
+    func testMistralTopLevelMessage() {
+        XCTAssertEqual(message(#"{"object":"error","message":"Invalid value for reasoning_effort","type":"invalid_request_error","code":"3051"}"#),
+                       "Invalid value for reasoning_effort")
+        // error 里有原因时用 error 的（Cloudflare 两处都有，取 error 的那条）。
+        XCTAssertEqual(message(#"{"error":[{"code":2008,"message":"Invalid provider"}],"message":"Outer"}"#), "Invalid provider")
+    }
+
     func testUnparseableOrUnknownShapesGiveEmpty() {
         for json in ["", "not json", "[]", "{}", #"{"error":[]}"#, #"{"error":42}"#, #"{"error":{"message":7}}"#,
-                     #"{"error":[1,"x"]}"#] {
+                     #"{"error":[1,"x"]}"#, #"{"message":3}"#] {
             XCTAssertEqual(message(json), "", json)
         }
     }

@@ -9,6 +9,7 @@ final class AICloudBaseURLHintTests: XCTestCase {
             "/v1/0123abcd/main/anthropic",
             "/v1/0123abcd/main/anthropic/",
             "/v1/0123abcd/main/anthropic//",
+            "/v1/0123abcd/main/Anthropic",
         ]
         let bad = [
             "/v1/0123abcd/main/anthropic/v1/messages", // 整条接口地址复制进来了

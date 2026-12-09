@@ -78,10 +78,11 @@ struct AICloudClient {
         switch config.provider.api {
         case .anthropic:
             return try await anthropic(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                       tuning: .fast)
+                                       tuning: AIRetryMemory.shared.claudeTuning(for: retryKey) ?? .fast)
         case .openAI:
+            let first = AIOpenAIAttempt.first(hasFastExtras: !config.provider.openAIFastExtras.isEmpty)
             return try await openAI(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                    attempt: .first(hasFastExtras: !config.provider.openAIFastExtras.isEmpty))
+                                    attempt: AIRetryMemory.shared.openAIAttempt(for: retryKey) ?? first)
         }
     }
 
@@ -114,9 +115,11 @@ struct AICloudClient {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, status) = try await send(request)
-        if status == 400,
-           let next = tuning.next(afterBadRequest: Self.errorMessage(data),
-                                  lenient: config.provider.lenientClaudeRetry) {
+        // 放宽的（自定义 Claude 协议）也认 422：有的代理（FastAPI 一类）拿 422 拒不认识的字段。
+        let lenient = config.provider.lenientClaudeRetry
+        if status == 400 || (status == 422 && lenient),
+           let next = tuning.next(afterBadRequest: Self.errorMessage(data), lenient: lenient) {
+            AIRetryMemory.shared.remember(next, for: retryKey)
             return try await anthropic(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
                                        tuning: next)
         }
@@ -168,7 +171,10 @@ struct AICloudClient {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, status) = try await send(request)
-        if status == 400, let next = attempt.next(afterBadRequest: Self.errorMessage(data)) {
+        // 带着「要快」参数时也认 422（有的服务拿 422 拒不认识的字段）。
+        if status == 400 || (status == 422 && attempt.fastExtras),
+           let next = attempt.next(afterBadRequest: Self.errorMessage(data)) {
+            AIRetryMemory.shared.remember(next, for: retryKey)
             return try await openAI(system: system, user: user, maxTokens: maxTokens, timeout: timeout, attempt: next)
         }
         try Self.check(status: status, data: data)
@@ -200,7 +206,9 @@ struct AICloudClient {
         case .anthropic:
             var components = URLComponents(url: config.baseURL.appendingPathComponent("v1/models"),
                                            resolvingAgainstBaseURL: false)
-            components?.queryItems = [URLQueryItem(name: "limit", value: "1000")]
+            // 加在地址原有的查询参数后面（有的代理要靠它鉴权或分流），不覆盖。
+            let existing = components?.queryItems ?? []
+            components?.queryItems = existing + [URLQueryItem(name: "limit", value: "1000")]
             guard let url = components?.url else { throw AICloudError.badResponse }
             request = URLRequest(url: url)
             request.setValue(Self.anthropicVersion, forHTTPHeaderField: "anthropic-version")
@@ -248,6 +256,11 @@ struct AICloudClient {
     }
 
     // MARK: - 公共
+
+    /// 退档记在哪（`AIRetryMemory`）：同一个账号、地址、模型共用一档。
+    private var retryKey: String {
+        AIRetryMemory.key(accountID: config.accountID, baseURL: config.baseURL, model: config.model)
+    }
 
     /// 鉴权头按服务商来（`AICloudAuth`，docs/ai-service/DESIGN.md §4.8）：Claude `x-api-key`，Cloudflare 网关只发
     /// `cf-aig-authorization`（不发 `x-api-key`，网关才会用存在它那里的 Key），自定义 Claude 协议两种都带，

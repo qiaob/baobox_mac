@@ -191,6 +191,8 @@ targets:
       - path: Sources/Modules/ClaudeCode/ClaudeUsageCollector.swift
       - path: Sources/Core/Shell.swift
       - path: Sources/Core/AI/AICloudAuth.swift
+      - path: Sources/Core/AI/AICloudProvider.swift
+      - path: Sources/Core/AI/AIRetryMemory.swift
       - path: Sources/Core/AI/AICloudErrorBody.swift
       - path: Sources/Core/AI/AICloudBaseURLHint.swift
       - path: Sources/Core/AI/AIClaudeTuning.swift

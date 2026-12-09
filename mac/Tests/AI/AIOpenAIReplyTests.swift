@@ -21,6 +21,9 @@ final class AIOpenAIReplyTests: XCTestCase {
     func testChunkedContentKeepsOnlyTextChunks() {
         let reply = #"{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":"let me think"}]},{"type":"text","text":"Bonjour"},{"type":"text","text":" !"}]}"#
         XCTAssertEqual(AIOpenAIReply.text(of: message(reply)), "Bonjour !")
+        // 推理块即使带着顶层 text 也不要（不能把思考过程当回复显示）。
+        let reasoning = #"{"content":[{"type":"reasoning","text":"secret thoughts"},{"type":"text","text":"Hi"}]}"#
+        XCTAssertEqual(AIOpenAIReply.text(of: message(reasoning)), "Hi")
     }
 
     func testMissingOrUnusableContentIsNil() {

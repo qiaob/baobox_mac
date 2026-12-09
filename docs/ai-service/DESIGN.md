@@ -117,7 +117,7 @@ AIFeatureSettings（Core/AI/AIFeature.swift）：功能 → 选择（UserDefault
 - 什么时候拉：展开账号时、存了 Key 后、改了地址（停手 0.5 秒后）。Key 和地址都没变、上次也拉成功了，就不重拉；「刷新列表」强制重拉。
   结果只放内存（`AIModelCatalog`），按账号存。
 - 模型列表下面一行说明下拉列表的来源：服务商返回的 N 个模型 / 常用模型（保存 Key 后换成全部）/ 拉取失败的原因
-  （本机服务连不上时提示「Ollama 启动了吗？」）。
+  （本机服务连不上——断网、超时——时提示「Ollama / LM Studio 启动了吗？」；连上了但被拒，比如 LM Studio 开了鉴权却没填令牌，照实写原因）。
 
 ## 4. 接口与云端请求
 
@@ -145,6 +145,10 @@ struct Reply { text; route; usedFallback }
 
 - 模型不认关思考时会回 400，错误信息里提到 thinking（Opus 5.5、Sonnet 5.5 不允许关）：去掉 `thinking`、**保留** `effort: low` 再发一次。
   错误信息提到 effort / output_config 时两项都去掉再发。PR #88 两项一起去掉，换成 Opus / Sonnet 时会按默认档位带思考跑，字幕明显变慢。
+- **退到哪一档记住**（`AIRetryMemory`，2026-12-09）：同一个「账号 + 地址 + 模型」下次直接从退到的那档发，不再每句先吃一次 400
+  （以前用 Opus / Sonnet 时每句字幕都多一个来回）。只放内存，重启、改了地址或模型就从头试。OpenAI 兼容的换字段、去「要快」参数同样记住（§4.3）。
+  代价：放宽的两条路（自定义 Claude 协议、带「要快」参数的服务）遇到任何 400 都会退档，所以一次和参数无关的 400（比如输入太长）
+  也会让这个模型在这次运行里不再带「要快」参数，回复可能变慢，重启后恢复。Anthropic 自己只在认出原因时退档，没有这个问题。
 - 回复只取 `type == "text"` 的块。`stop_reason == "refusal"` 当拒答；`stop_reason == "max_tokens"` 当截断（§4.5），
   不把半截译文当完整结果显示。
 
@@ -167,7 +171,9 @@ struct Reply { text; route; usedFallback }
 | 阶跃星辰、MiniMax | `reasoning_effort: "low"` | 关不掉，调到最低档（MiniMax 默认 `max`，发 `none` 会 400） |
 
 回 400 时按 `AIOpenAIAttempt.next` 改了再发：报错提到 `max_tokens` 换字段（参数照带），否则去掉「要快」参数（对方不认，报错写法各家不一，
-不看内容）；每样只改一次，最多发三次。百度千帆的默认模型也开着思考，关的参数文档没写清楚，没带。
+不看内容）；每样只改一次，最多发三次。带着「要快」参数时 422 也这样处理（有的服务拿 422 拒不认识的字段）。改了之后的写法记在
+`AIRetryMemory` 里（§4.2），同一个账号 + 地址 + 模型下次直接用，不再每句先吃一次 400。百度千帆的默认模型也开着思考，关的参数文档没写清楚，没带。
+MiniMax、阶跃星辰关不掉思考：「测试连接」把截断也算通（§4.5），但字幕这类几百 token 的请求可能被思考用光、退回本地，使用手册里提醒了。
 
 ### 4.4 服务预设
 
@@ -274,8 +280,10 @@ Translate into <目标语言>:
 
 ### 4.8 鉴权头与 Cloudflare AI Gateway（2026-12-09）
 
-请求怎么带 Key 按服务商定（`AICloudProvider.auth` → `AICloudAuth`，纯 Foundation，进 `BaoboxTests`）。三处请求（Claude 对话、
-OpenAI 兼容对话、拉模型列表）都只调 `AICloudAuth.headers(key:)`，不各自写头：
+请求怎么带 Key 按服务商定（`AICloudProvider.auth` → `AICloudAuth`；`AICloudProvider` 和 `AICloudAuth` 都只依赖 Foundation，进 `BaoboxTests`，
+服务商到鉴权方式的映射也有单测）。
+三处带 Key 的请求（Claude 对话、OpenAI 兼容对话、拉模型列表）都只调 `AICloudAuth.headers(key:)`，不各自写头；读 Ollama 模型大小
+（`GET /api/tags`）不带 Key，也只对 OpenAI 兼容的本机地址发（Claude 协议的、LM Studio 不发）：
 
 | 服务商 | 头 | Key 为空 |
 |---|---|---|
@@ -308,8 +316,9 @@ OpenAI 兼容对话、拉模型列表）都只调 `AICloudAuth.headers(key:)`，
   Kimi 只写了 Bearer（Claude Code 的 `ANTHROPIC_AUTH_TOKEN`），都是发给同一个地址。地址指向本机时可以不填 Key（`AICloudSettings.keyOptional`）。
 - **重试放宽**（`AICloudProvider.lenientClaudeRetry` → `AIClaudeTuning.next(lenient:)`）：Baobox 的 Claude 请求带 `effort: low` 和关思考（§4.2），
   别家接口不一定认，报错的写法也各不一样。所以这一项回 400 时，报错里认出 thinking 照旧只去掉 thinking，其余（认不出原因）
-  都去掉这两项再发一次；最多发三次（`fast → effortOnly → plain`），`plain` 再 400 就照常报错。Anthropic 自己（直连或经 Cloudflare）
-  报错写得清楚，不放宽，免得真错（比如 `max_tokens` 太大）也多发一次。
+  都去掉这两项再发一次；最多发三次（`fast → effortOnly → plain`），`plain` 再 400 就照常报错。422 也这样处理（FastAPI 一类的代理拿 422
+  拒不认识的字段）。退到的那档记住（`AIRetryMemory`，§4.2）：配置错了（比如模型名不对）时也只在第一次多发，之后每次一个请求。
+  Anthropic 自己（直连或经 Cloudflare）报错写得清楚，不放宽，免得真错（比如 `max_tokens` 太大）也多发一次。
 - 地址填到 `/v1/messages` 前面那一层。末尾是 `/v1`、`/v1/messages` 或 `/messages` 时在地址下面橙色提示（拼出来是 `…/v1/v1/messages`，
   多半是照 OpenAI 兼容的习惯填到了 `/v1`），不拦着保存（`AICloudBaseURLHint.includesClaudeEndpoint`）；「Anthropic Claude」改了地址时同样提示。
 
@@ -435,6 +444,8 @@ OpenAI 兼容对话、拉模型列表）都只调 `AICloudAuth.headers(key:)`，
 - 2026-12-09 新加的服务类型（`cloudflareAnthropic`、`anthropicCompatible`、`xai` … `lmstudio`）只加不改，已有账号存的 rawValue 不变。
   退回旧版本时，旧版认不出这些 rawValue，按「自定义（OpenAI 兼容）」处理（`AICloudAccount.kind`）：地址留空的预设在旧版里配置不完整、
   不发请求；填了地址的（Cloudflare、自定义 Claude 协议）会按 OpenAI 兼容协议发到 `…/chat/completions`，请求失败后退回本地。
+  注意 Cloudflare 账号在旧版里会把网关令牌放进 `Authorization: Bearer` 发给网关（网关没开鉴权时可能原样转给 Anthropic）；
+  退回旧版前先删掉这个账号。
 
 ## 8. 不做 / P1
 
