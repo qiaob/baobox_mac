@@ -325,8 +325,13 @@ Translate into <目标语言>:
 - 「要快」参数照 Anthropic 直连处理（不放宽重试）：Cloudflare 模型页的示例本身就带 `thinking`、`output_config.effort`。
 - 错误回复是 api.cloudflare.com 的 v4 外壳 `{"success": false, "errors": [{"code", "message"}]}`，`AICloudErrorBody` 认得。
 - 用不用网关上存的 Key：Cloudflare 文档写的凭据顺序是「请求里带的服务商 Key → 网关上存的 Key（default 别名）→ Unified Billing（预充的 credits）」，
-  但没明说 REST API 也是这样。Baobox 不带服务商的 Key，按文档会用存的那把；没存 Key 的网关会走 Unified Billing。
-  想确保只用自己的 Key，在网关上打开「Require provider credentials」。
+  没明说 REST API 也是这样。2026-12-09 实测：同一个请求加上 `cf-aig-no-wholesale: true`（不许退到 Unified Billing）照样 200，
+  所以存了 Key 的网关用的就是存的那把。没存 Key 的网关（比如网关名留空走的 default）会走 Unified Billing；想确保只用自己的 Key，
+  在网关上打开「Require provider credentials」。
+- 2026-12-09 实测（`main` 网关，令牌 AI Gateway Run + Workers AI Read）：面板地址 + `claude-haiku-5-5` 通，`thinking: disabled` 与
+  `effort: low` 都收（没退档）；只填到 `/ai`、直接写 `anthropic/claude-haiku-5.5` 也通；Opus 5.5 不让关思考，退到只带 effort 那档后通；
+  网关名写错回 400「Please configure AI Gateway in the Cloudflare dashboard」，模型名不对回 404「Model not found: …」，都显示出原因；
+  令牌错回 401；同一把令牌走网关地址也照样通。回复体就是 Anthropic 的原样（`model` 回的是 `claude-haiku-5-5`）。
 
 ### 4.9 自定义（Claude 协议）（2026-12-09）
 
