@@ -140,13 +140,67 @@ accounts for the same service (a work key and a personal key).
 
 The "Add Provider" menu has three groups:
 
-1. Anthropic Claude;
-2. services with the address and a default model filled in: OpenAI, Google Gemini, DeepSeek, Qwen (Alibaba Cloud Model
-   Studio), Moonshot Kimi, Zhipu GLM, OpenRouter, SiliconFlow, Groq;
-3. Ollama (on this Mac), Custom (OpenAI-compatible).
+1. Anthropic Claude, Cloudflare AI Gateway (Claude);
+2. services with the address and a default model filled in: OpenAI, Google Gemini, xAI Grok, Mistral AI, DeepSeek, Qwen
+   (Alibaba Cloud Model Studio), Moonshot Kimi, Zhipu GLM, Volcengine Ark (Doubao), MiniMax, Baidu Qianfan (ERNIE), Tencent
+   Hunyuan, StepFun, OpenRouter, Together AI, Fireworks AI, SiliconFlow, Groq;
+3. Ollama (on this Mac), LM Studio (on this Mac), Custom (OpenAI-compatible), Custom (Claude-compatible).
 
-Ollama sits in this pane but runs on your own Mac: no key needed, and nothing leaves the Mac. Start Ollama and pull a model
-first. Very large models are flagged, and testing one asks first (loading it could fill up memory).
+The Chinese services default to their China endpoints; with an international account, change the address to the international
+one (keys don't work across the two). Volcengine Ark and Tencent Hunyuan need the model service enabled in their consoles
+first. Many of these services' main models think before answering by default; Baobox turns thinking off (or down to the lowest
+level where it can't be turned off) so captions and selection actions stay fast.
+
+Ollama and LM Studio sit in this pane but run on your own Mac: no key needed, and nothing leaves the Mac. Start Ollama and
+pull a model first; for LM Studio, start the local server in its Developer tab (if you turned on Require Authentication, paste
+its token as the API key). Very large Ollama models are flagged, and testing one asks first (loading it could fill up memory).
+
+### Custom (Claude-compatible)
+
+Connects to anything that speaks the Claude (Anthropic Messages) API: other providers' endpoints for Claude Code, proxies like
+LiteLLM, or your company's gateway.
+
+- **Base URL**: required, up to the part before `/v1/messages` — the same address you'd put in Claude Code's
+  `ANTHROPIC_BASE_URL`. Leave out `/v1` (Baobox adds `/v1/messages` itself); you'll see a note if it's there.
+- **API key**: sent in the `x-api-key` header; optional when the address points at this Mac (a local LiteLLM, say).
+- **Models**: required. If the service lists its models, they show up in the menu once the key is saved; otherwise type one.
+
+Baobox's Claude requests carry two settings that make replies faster (low effort, thinking off). If a service doesn't accept
+them, Baobox drops them and tries again on its own.
+
+Endpoints some Chinese providers offer for Claude Code (from their docs as of December 2026; their docs are authoritative):
+
+| Service | Base URL |
+|---|---|
+| DeepSeek | `https://api.deepseek.com/anthropic` |
+| Kimi | `https://api.moonshot.cn/anthropic` |
+| Zhipu GLM | `https://open.bigmodel.cn/api/anthropic` |
+| MiniMax | `https://api.minimax.cn/anthropic` |
+| Qwen (Model Studio) | `https://dashscope.aliyuncs.com/apps/anthropic` |
+| Volcengine Ark | `https://ark.cn-beijing.volces.com/api/compatible` |
+
+Pay-as-you-go keys and each provider's Coding Plan use different addresses; the key has to match the address, or it's rejected.
+
+### Claude through Cloudflare AI Gateway
+
+Keep your Anthropic key on a Cloudflare AI Gateway and give Baobox only a gateway token: the token can only call that gateway
+and can be revoked in Cloudflare if it leaks, the Anthropic key never sits on this Mac, and usage and logs show up in the
+Cloudflare dashboard. Set up Cloudflare first:
+
+1. Create an AI Gateway and turn on "Authenticated Gateway";
+2. Store an Anthropic key under the gateway's "Provider Keys";
+3. Create an API token; the AI Gateway Run permission is enough.
+
+Then in Baobox choose "Add Provider → Cloudflare AI Gateway (Claude)":
+
+- **Base URL**: required, up to `/anthropic`: `https://gateway.ai.cloudflare.com/v1/<account ID>/<gateway>/anthropic`
+  (copy it from the gateway's API page). You'll see a note if it doesn't end in `/anthropic`; don't include `/v1/messages`.
+- The **API key** field takes the gateway token, not an Anthropic key. Baobox sends it in the `cf-aig-authorization` header
+  and never sends `x-api-key`, so the gateway uses the Anthropic key stored on it.
+- Models work as with Claude directly (default `claude-haiku-5-5`); once the token is saved, the list shows every model
+  Anthropic returns. Click "Test" to check the connection.
+
+A wrong or revoked token makes the test report a rejected key.
 
 Apart from the API key, fields in this pane save as you type.
 

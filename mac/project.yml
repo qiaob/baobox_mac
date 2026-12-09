@@ -190,6 +190,12 @@ targets:
       - path: Sources/Modules/ClaudeCode/ClaudeRunningSession.swift
       - path: Sources/Modules/ClaudeCode/ClaudeUsageCollector.swift
       - path: Sources/Core/Shell.swift
+      - path: Sources/Core/AI/AICloudAuth.swift
+      - path: Sources/Core/AI/AICloudErrorBody.swift
+      - path: Sources/Core/AI/AICloudBaseURLHint.swift
+      - path: Sources/Core/AI/AIClaudeTuning.swift
+      - path: Sources/Core/AI/AIOpenAIReply.swift
+      - path: Sources/Core/AI/AIOpenAIRetry.swift
       - path: Sources/Core/Terminal/TerminalLaunchScript.swift
       - path: Sources/Core/CLIFormat.swift
       - path: Sources/Core/CLIVersion.swift

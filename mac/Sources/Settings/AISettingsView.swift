@@ -42,7 +42,7 @@ struct AISettingsView: View {
 
     /// 预填了地址的 OpenAI 兼容服务（添加菜单中间那一组）。
     private static let presets: [AICloudProvider] = AICloudProvider.allCases.filter {
-        $0 != .anthropic && $0 != .ollama && $0 != .openAICompatible
+        $0.api == .openAI && $0 != .ollama && $0 != .lmstudio && $0 != .openAICompatible
     }
 
     /// 服务商详情表格左列（标签）的宽度：几个标签都放得下，右列各行左边对齐。
@@ -227,11 +227,11 @@ struct AISettingsView: View {
             fieldRow("ai.settings.baseURL") {
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("", text: accountBinding(account.id, \.baseURL),
-                              prompt: Text(verbatim: account.kind.defaultBaseURL.isEmpty
-                                           ? "https://example.com/v1" : account.kind.defaultBaseURL))
+                              prompt: Text(verbatim: account.kind.baseURLExample))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
-                    caption(baseURLHelp(account), warning: store.baseURL(of: account) == nil)
+                    let help = baseURLHelp(account)
+                    caption(help.text, warning: help.warning)
                 }
             }
             fieldRow("ai.settings.apiKey") {
@@ -273,7 +273,7 @@ struct AISettingsView: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 SecureField("", text: keyBinding(account.id),
-                            prompt: Text(verbatim: hasKey ? L("ai.settings.keySaved") : L("ai.settings.keyPlaceholder")))
+                            prompt: Text(verbatim: hasKey ? L("ai.settings.keySaved") : keyPlaceholder(account)))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { saveKey(account.id) }
@@ -291,7 +291,8 @@ struct AISettingsView: View {
                 caption(keyFailed.contains(account.id) ? L("ai.settings.keySaveFailed") : keyHelp(account),
                         warning: keyFailed.contains(account.id))
                 if let url = account.kind.keyPageURL {
-                    Link(L("ai.settings.getKey"), destination: url)
+                    Link(account.kind == .cloudflareAnthropic ? L("ai.settings.getToken") : L("ai.settings.getKey"),
+                         destination: url)
                         .font(.caption)
                         .fixedSize()
                 }
@@ -425,25 +426,49 @@ struct AISettingsView: View {
         }
     }
 
-    private func baseURLHelp(_ account: AICloudAccount) -> String {
+    /// 地址下面的说明；`warning` = 用橙色：地址用不了，Cloudflare 网关的地址没填到 `/anthropic` 这一层，
+    /// 或 Claude 协议的地址带了 `/v1`（`AICloudBaseURLHint`）。
+    private func baseURLHelp(_ account: AICloudAccount) -> (text: String, warning: Bool) {
+        let warning = store.baseURL(of: account) == nil
         if !account.baseURL.trimmingCharacters(in: .whitespaces).isEmpty,
            let problem = AICloudSettings.urlProblem(account.baseURL, fallback: account.kind.defaultBaseURL) {
             switch problem {
-            case .invalid: return L("ai.settings.baseURLInvalid")
-            case .insecure: return L("ai.settings.baseURLInsecure")
+            case .invalid: return (L("ai.settings.baseURLInvalid"), warning)
+            case .insecure: return (L("ai.settings.baseURLInsecure"), warning)
             }
         }
-        return account.kind.defaultBaseURL.isEmpty
-            ? L("ai.settings.baseURLHelpCustom")
-            : L("ai.settings.baseURLHelpDefault \(account.kind.defaultBaseURL)")
+        switch account.kind {
+        case .cloudflareAnthropic:
+            if let url = store.baseURL(of: account), !AICloudBaseURLHint.isCloudflareAnthropicPath(url.path) {
+                return (L("ai.settings.baseURLCloudflarePath"), true)
+            }
+            return (L("ai.settings.baseURLHelpCloudflare"), warning)
+        case .anthropic, .anthropicCompatible:
+            if let url = store.baseURL(of: account), AICloudBaseURLHint.includesClaudeEndpoint(url.path) {
+                return (L("ai.settings.baseURLClaudePath"), true)
+            }
+            if account.kind == .anthropicCompatible { return (L("ai.settings.baseURLHelpClaudeCompatible"), warning) }
+            return (L("ai.settings.baseURLHelpDefault \(account.kind.defaultBaseURL)"), warning)
+        default:
+            return (account.kind.defaultBaseURL.isEmpty
+                ? L("ai.settings.baseURLHelpCustom")
+                : L("ai.settings.baseURLHelpDefault \(account.kind.defaultBaseURL)"), warning)
+        }
     }
 
     private func keyHelp(_ account: AICloudAccount) -> String {
         switch account.kind {
         case .ollama: return L("ai.settings.keyHelpLocal")
-        case .openAICompatible: return L("ai.settings.keyHelpOpenAI")
+        case .lmstudio: return L("ai.settings.keyHelpLMStudio")
+        case .openAICompatible, .anthropicCompatible: return L("ai.settings.keyHelpOpenAI")
+        case .cloudflareAnthropic: return L("ai.settings.keyHelpCloudflare")
         default: return L("ai.settings.keyHelp")
         }
+    }
+
+    /// Key 输入框的占位文字：Cloudflare 网关填的是网关令牌，不是 Anthropic 的 Key。
+    private func keyPlaceholder(_ account: AICloudAccount) -> String {
+        account.kind == .cloudflareAnthropic ? L("ai.settings.tokenPlaceholder") : L("ai.settings.keyPlaceholder")
     }
 
     /// 说明文字：小字、左对齐、可换行。
@@ -460,13 +485,16 @@ struct AISettingsView: View {
     private var addAccountMenu: some View {
         Menu {
             Button(AICloudProvider.anthropic.title) { add(.anthropic) }
+            Button(AICloudProvider.cloudflareAnthropic.title) { add(.cloudflareAnthropic) }
             Divider()
             ForEach(Self.presets) { provider in
                 Button(provider.title) { add(provider) }
             }
             Divider()
             Button(AICloudProvider.ollama.title) { add(.ollama) }
+            Button(AICloudProvider.lmstudio.title) { add(.lmstudio) }
             Button(AICloudProvider.openAICompatible.title) { add(.openAICompatible) }
+            Button(AICloudProvider.anthropicCompatible.title) { add(.anthropicCompatible) }
         } label: {
             Label(L("ai.settings.addAccount"), systemImage: "plus")
         }

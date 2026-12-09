@@ -126,13 +126,61 @@
 
 「添加服务商」菜单分三组：
 
-1. Anthropic Claude；
-2. 预填了地址和默认模型的：OpenAI、Google Gemini、DeepSeek、通义千问（阿里云百炼）、Kimi（月之暗面）、智谱 GLM、
-   OpenRouter、硅基流动 SiliconFlow、Groq；
-3. Ollama（本机）、自定义（OpenAI 兼容）。
+1. Anthropic Claude、Cloudflare AI Gateway（Claude）；
+2. 预填了地址和默认模型的：OpenAI、Google Gemini、xAI Grok、Mistral AI、DeepSeek、通义千问（阿里云百炼）、Kimi（月之暗面）、
+   智谱 GLM、火山方舟（豆包）、MiniMax、百度千帆（文心）、腾讯混元、阶跃星辰、OpenRouter、Together AI、Fireworks AI、
+   硅基流动 SiliconFlow、Groq；
+3. Ollama（本机）、LM Studio（本机）、自定义（OpenAI 兼容）、自定义（Claude 协议）。
 
-Ollama 虽然排在这一栏，但跑在你自己的 Mac 上：不用 Key，内容不离开这台 Mac。先启动 Ollama 并拉取一个模型。
-模型很大时会标出来，测试前先确认（加载时可能把内存占满）。
+国内几家默认用国内站（海外账号改成国际站地址，Key 不能跨站用）。火山方舟和腾讯混元要先在各自控制台开通模型服务，否则会报错。
+这些服务的主力模型很多默认会先思考再回答，Baobox 会替你关掉思考（关不掉的调到最低档），字幕和划词才够快。
+
+Ollama 和 LM Studio 虽然排在这一栏，但跑在你自己的 Mac 上：不用 Key，内容不离开这台 Mac。Ollama 要先启动并拉取一个模型；
+LM Studio 要先在它的 Developer 页启动本地服务（打开了「Require Authentication」的话，把它的令牌填进 API Key）。
+Ollama 的模型很大时会标出来，测试前先确认（加载时可能把内存占满）。
+
+### 自定义（Claude 协议）
+
+接任何说 Claude 协议（Anthropic Messages API）的接口：别家给 Claude Code 用的接口、LiteLLM 这类代理、公司内部的网关。
+
+- **地址**：必填，填到 `/v1/messages` 前面那一层，也就是 Claude Code 里 `ANTHROPIC_BASE_URL` 填的那个地址。
+  不要带 `/v1`（Baobox 会自己拼 `/v1/messages`），带了下面会提示。
+- **API Key**：用 `x-api-key` 请求头发出；地址指向这台 Mac（如本机跑的 LiteLLM）时可以不填。
+- **模型**：必填。对方支持模型列表的话，保存 Key 后下拉框里就有；不支持就直接输入。
+
+Baobox 发 Claude 请求时会带两个让回复更快的参数（低思考档位、关掉思考）。别家接口不认时，Baobox 会自动去掉它们再试一次，不用你管。
+
+几家国内服务给 Claude Code 用的接口（2026-12 照各家文档整理，以各家文档为准）：
+
+| 服务 | 地址 |
+|---|---|
+| DeepSeek | `https://api.deepseek.com/anthropic` |
+| Kimi | `https://api.moonshot.cn/anthropic` |
+| 智谱 GLM | `https://open.bigmodel.cn/api/anthropic` |
+| MiniMax | `https://api.minimax.cn/anthropic` |
+| 通义千问（百炼） | `https://dashscope.aliyuncs.com/apps/anthropic` |
+| 火山方舟 | `https://ark.cn-beijing.volces.com/api/compatible` |
+
+按量付费的 Key 和各家的 Coding Plan（编程套餐）地址不一样，Key 和地址要配对，否则会报 Key 无效。
+
+### 经 Cloudflare AI Gateway 用 Claude
+
+Anthropic 的 Key 存在 Cloudflare AI Gateway 上，Baobox 里只填一把网关令牌：令牌只能调这个网关，丢了在 Cloudflare 撤掉就行，
+Anthropic 的 Key 不在这台 Mac 上；用量和日志在 Cloudflare 面板里看。先在 Cloudflare 这边准备好：
+
+1. 建一个 AI Gateway，打开「Authenticated Gateway」（鉴权）；
+2. 在网关的「Provider Keys」里存一把 Anthropic 的 Key；
+3. 建一个 API 令牌，权限选 AI Gateway Run 就够。
+
+然后在 Baobox 里「添加服务商 → Cloudflare AI Gateway（Claude）」：
+
+- **地址**：必填，填到 `/anthropic` 为止：`https://gateway.ai.cloudflare.com/v1/<账户 ID>/<网关名>/anthropic`
+  （网关的「API」页可以复制）。末尾不是 `/anthropic` 时下面会提示；不要把 `/v1/messages` 也复制进来。
+- **API Key** 一栏填网关令牌，不是 Anthropic 的 Key。Baobox 把它放在 `cf-aig-authorization` 请求头里发出，不发 `x-api-key`，
+  网关就用存在它那里的 Anthropic Key。
+- 模型和直连 Claude 一样（默认 `claude-haiku-5-5`），保存令牌后下拉列表就是 Anthropic 返回的全部模型。点「测试」确认通了。
+
+令牌错了或被撤了，测试会报「API Key 无效」。
 
 除了 API Key，这一栏的输入随打随存，不用点保存。
 

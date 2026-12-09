@@ -257,8 +257,8 @@ macOS 14+   ·   Swift 5.9   ·   零第三方 Swift 依赖   ·   默认数据�
 - **本机模型**：免费，内容不出这台 Mac。十几个常见模型（Qwen3、Gemma 3、Llama 3.1、GLM-4、Phi-4-mini、
   DeepSeek-R1 蒸馏版），也能粘贴 Hugging Face 链接加自定义模型；按这台 Mac 的内存分「跑得动 / 很占内存 / 内存不够」，
   下载、启动 / 停止、开机自启都在这里
-- **云端模型**：可接多家服务商（Claude、OpenAI、Gemini、DeepSeek、通义千问、Kimi、智谱、OpenRouter、硅基流动、Groq、
-  Ollama，或任意 OpenAI 兼容接口），每家填一次 Key、挂多个有名字的模型，Key 存钥匙串。云端出错时退回本机模型（已下载的话）；
+- **云端模型**：可接多家服务商（Claude（直连或经 Cloudflare AI Gateway）、OpenAI、Gemini、Grok、Mistral、DeepSeek、通义千问、Kimi、智谱、
+  豆包、MiniMax、文心、混元、阶跃、OpenRouter、Together、Fireworks、硅基流动、Groq、Ollama、LM Studio，或任意 OpenAI 兼容 / Claude 协议的接口），每家填一次 Key、挂多个有名字的模型，Key 存钥匙串。云端出错时退回本机模型（已下载的话）；
   所有云端模型合计有单次回复和每分钟次数上限
 
 ## 安装
