@@ -327,8 +327,10 @@ Settings → AI, configured in one place like shortcuts. Each tool's settings pa
   Llama 3.1, GLM-4, Phi-4-mini, DeepSeek-R1 distills) plus any GGUF file from a Hugging Face
   link; grouped by this Mac's memory ("runs well" / "uses a lot of memory" / "not enough
   memory"), with download, start / stop, and launch at login
-- **Cloud**: connect several providers (Claude, OpenAI, Gemini, DeepSeek, Qwen, Kimi, GLM,
-  OpenRouter, SiliconFlow, Groq, Ollama, or any OpenAI-compatible endpoint), one key per
+- **Cloud**: connect several providers (Claude — directly or through Cloudflare AI Gateway —,
+  OpenAI, Gemini, Grok, Mistral, DeepSeek, Qwen, Kimi, GLM, Doubao, MiniMax, ERNIE, Hunyuan,
+  StepFun, OpenRouter, Together, Fireworks, SiliconFlow, Groq, Ollama, LM Studio, or any
+  OpenAI- or Claude-compatible endpoint), one key per
   provider with several named models; keys live in the Keychain. Cloud errors fall back to the
   local model when it's downloaded, and all cloud models share a per-reply and per-minute cap
 

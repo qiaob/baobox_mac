@@ -9,8 +9,17 @@ struct AICloudAccount: Codable, Identifiable, Equatable {
     var provider: String
     /// 空 = 该服务的默认地址。
     var baseURL: String
+    /// Cloudflare REST API 地址用哪个网关（`cf-aig-gateway-id`，2026-12-09 加）。可选：以前存的账号没有这个字段，读出来是 nil；
+    /// 旧版本读到多出来的字段会忽略。
+    var gateway: String?
 
     var kind: AICloudProvider { AICloudProvider(rawValue: provider) ?? .openAICompatible }
+
+    /// 设置页输入框用：nil 当空串，存空串就是 nil（不写进 JSON）。
+    var gatewayName: String {
+        get { gateway ?? "" }
+        set { gateway = newValue.isEmpty ? nil : newValue }
+    }
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,7 +98,7 @@ final class AIModelStore: ObservableObject {
         let key = keys[account.id] ?? ""
         if key.isEmpty, !AICloudSettings.keyOptional(account.kind, baseURL: url) { return nil }
         return AICloudConfig(provider: account.kind, baseURL: url, model: model.modelName, apiKey: key,
-                             accountID: account.id)
+                             accountID: account.id, gateway: account.gatewayName.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func isConfigured(_ modelID: String) -> Bool { config(modelID: modelID) != nil }
@@ -99,7 +108,8 @@ final class AIModelStore: ObservableObject {
         guard let account = account(accountID), let url = baseURL(of: account) else { return nil }
         let key = keys[account.id] ?? ""
         if key.isEmpty, !AICloudSettings.keyOptional(account.kind, baseURL: url) { return nil }
-        return AICloudConfig(provider: account.kind, baseURL: url, model: "", apiKey: key, accountID: account.id)
+        return AICloudConfig(provider: account.kind, baseURL: url, model: "", apiKey: key, accountID: account.id,
+                             gateway: account.gatewayName.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// 配置哪里不完整（设置页提示用）；nil = 完整。

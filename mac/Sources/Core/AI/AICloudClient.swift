@@ -49,6 +49,13 @@ struct AICloudConfig {
     let apiKey: String
     /// 哪个账号（出服务级错误时按账号冷却）。
     let accountID: String
+    /// Cloudflare REST API 用哪个网关（`cf-aig-gateway-id`）；空 = 账户的 default 网关。别的服务商不用。
+    var gateway = ""
+
+    /// Cloudflare 预设填的是 REST API 地址时，要 POST 的接口地址（`AICloudflareREST`）；其余 nil。
+    var cloudflareRESTURL: URL? {
+        provider == .cloudflareAnthropic ? AICloudflareREST.messagesURL(baseURL) : nil
+    }
 }
 
 /// 一次回复：文字 + 服务方报的 token 数（没报就是 0）。
@@ -78,37 +85,30 @@ struct AICloudClient {
         switch config.provider.api {
         case .anthropic:
             return try await anthropic(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                       tuning: .fast)
+                                       tuning: AIRetryMemory.shared.claudeTuning(for: retryKey) ?? .fast)
         case .openAI:
+            let first = AIOpenAIAttempt.first(hasFastExtras: !config.provider.openAIFastExtras.isEmpty)
             return try await openAI(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                    tokenField: "max_tokens")
+                                    attempt: AIRetryMemory.shared.openAIAttempt(for: retryKey) ?? first)
         }
     }
 
     // MARK: - Claude
 
-    /// 请求里带多少「要快」的参数。
-    private enum ClaudeTuning {
-        /// `effort: low` + 关思考（翻译、纠错要快；Haiku 5.5 在 high 档及以下可以关思考）。
-        case fast
-        /// 只带 `effort: low`：Opus 5.5、Sonnet 5.5 不允许关思考，低档思考仍然快。
-        case effortOnly
-        /// 都不带：模型连 effort 都不认。
-        case plain
-    }
-
-    /// 模型不认关思考（400 里提到 thinking）→ 去掉 thinking、保留 effort 再发；不认 effort → 都去掉再发（docs/ai-service/DESIGN.md §4.2）。
+    /// 回 400 时按 `AIClaudeTuning.next` 退一档再发（docs/ai-service/DESIGN.md §4.2；自定义 Claude 协议接口没认出原因也退，§4.9）。
     /// 采样参数（temperature 等）新版 API 一律不收，不发。
     private func anthropic(system: String?, user: String, maxTokens: Int, timeout: TimeInterval,
-                           tuning: ClaudeTuning) async throws -> AICloudCompletion {
-        var request = URLRequest(url: config.baseURL.appendingPathComponent("v1/messages"))
+                           tuning: AIClaudeTuning) async throws -> AICloudCompletion {
+        // Cloudflare 的 REST API 地址本身就是接口（不再拼 /v1/messages），模型名要写成 anthropic/claude-haiku-5.5。
+        let rest = config.cloudflareRESTURL
+        var request = URLRequest(url: rest ?? config.baseURL.appendingPathComponent("v1/messages"))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(config.apiKey, forHTTPHeaderField: "x-api-key")
+        applyAuth(to: &request)
         request.setValue(Self.anthropicVersion, forHTTPHeaderField: "anthropic-version")
         var body: [String: Any] = [
-            "model": config.model,
+            "model": rest == nil ? config.model : AICloudflareREST.modelName(config.model),
             "max_tokens": maxTokens,
             "messages": [["role": "user", "content": user]],
         ]
@@ -124,17 +124,13 @@ struct AICloudClient {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, status) = try await send(request)
-        if status == 400 {
-            let message = Self.errorMessage(data).lowercased()
-            // 先看 thinking：Opus / Sonnet 5.5 的报错可能同时提到 effort（「用 effort 控制」），不能因此把 effort 也丢掉。
-            if tuning == .fast, message.contains("thinking") {
-                return try await anthropic(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                           tuning: .effortOnly)
-            }
-            if tuning != .plain, message.contains("effort") || message.contains("output_config") {
-                return try await anthropic(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                           tuning: .plain)
-            }
+        // 放宽的（自定义 Claude 协议）也认 422：有的代理（FastAPI 一类）拿 422 拒不认识的字段。
+        let lenient = config.provider.lenientClaudeRetry
+        if status == 400 || (status == 422 && lenient),
+           let next = tuning.next(afterBadRequest: Self.errorMessage(data), lenient: lenient) {
+            AIRetryMemory.shared.remember(next, for: retryKey)
+            return try await anthropic(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
+                                       tuning: next)
         }
         try Self.check(status: status, data: data)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -161,40 +157,46 @@ struct AICloudClient {
 
     // MARK: - OpenAI 兼容
 
-    /// 新一些的 OpenAI 模型只认 `max_completion_tokens`：400 里提到 max_tokens 就换个字段再试一次。
+    /// 第一次带上服务商的「要快」参数（`AICloudProvider.openAIFastExtras`）；回 400 时按 `AIOpenAIAttempt.next` 改了再发：
+    /// 提到 max_tokens 换成 `max_completion_tokens`，否则去掉「要快」参数（docs/ai-service/DESIGN.md §4.3）。
     private func openAI(system: String?, user: String, maxTokens: Int, timeout: TimeInterval,
-                        tokenField: String) async throws -> AICloudCompletion {
+                        attempt: AIOpenAIAttempt) async throws -> AICloudCompletion {
         var request = URLRequest(url: config.baseURL.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !config.apiKey.isEmpty {
-            request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-        }
+        applyAuth(to: &request)
         var messages: [[String: String]] = []
         if let system, !system.isEmpty { messages.append(["role": "system", "content": system]) }
         messages.append(["role": "user", "content": user])
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": config.model,
             "messages": messages,
-            tokenField: maxTokens,
+            attempt.tokenField: maxTokens,
             "stream": false,
         ]
+        if attempt.fastExtras {
+            for (field, value) in config.provider.openAIFastExtras { body[field] = value }
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, status) = try await send(request)
-        if status == 400, tokenField == "max_tokens",
-           Self.errorMessage(data).lowercased().contains("max_tokens") {
-            return try await openAI(system: system, user: user, maxTokens: maxTokens, timeout: timeout,
-                                    tokenField: "max_completion_tokens")
+        // 带着「要快」参数时也认 422（有的服务拿 422 拒不认识的字段）。
+        if status == 400 || (status == 422 && attempt.fastExtras),
+           let next = attempt.next(afterBadRequest: Self.errorMessage(data)) {
+            AIRetryMemory.shared.remember(next, for: retryKey)
+            return try await openAI(system: system, user: user, maxTokens: maxTokens, timeout: timeout, attempt: next)
         }
         try Self.check(status: status, data: data)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = object["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let content = message["content"] as? String else {
+              let choice = (object["choices"] as? [[String: Any]])?.first else {
             throw AICloudError.badResponse
         }
-        if (choices.first?["finish_reason"] as? String) == "length" { throw AICloudError.truncated }
+        // 先看截断：推理模型把 token 用完时 content 是 null，也算截断，不算回复坏了。
+        if (choice["finish_reason"] as? String) == "length" { throw AICloudError.truncated }
+        guard let message = choice["message"] as? [String: Any],
+              let content = AIOpenAIReply.text(of: message) else {
+            throw AICloudError.badResponse
+        }
         let cleaned = OfflinePrompt.clean(content)
         guard !cleaned.isEmpty else { throw AICloudError.badResponse }
         // 有的兼容服务不回 usage，那就记 0。
@@ -206,36 +208,32 @@ struct AICloudClient {
     // MARK: - 模型列表
 
     /// 服务商的模型 id（docs/ai-service/DESIGN.md §3.4）：Claude `GET /v1/models`，OpenAI 兼容 `GET {base}/models`
-    /// （Ollama 返回本机已安装的模型）。不过滤、不排序，交给 `AIModelCatalog`。
+    /// （Ollama 返回本机已安装的模型）。不过滤、不排序，交给 `AIModelCatalog`。Cloudflare 的 REST API 没有列模型的接口，
+    /// `AIModelCatalog` 不会来拉（`cloudflareRESTURL` 不为 nil 时）。
     func listModels() async throws -> [String] {
         var request: URLRequest
         switch config.provider.api {
         case .anthropic:
             var components = URLComponents(url: config.baseURL.appendingPathComponent("v1/models"),
                                            resolvingAgainstBaseURL: false)
-            components?.queryItems = [URLQueryItem(name: "limit", value: "1000")]
+            // 加在地址原有的查询参数后面（有的代理要靠它鉴权或分流），不覆盖。
+            let existing = components?.queryItems ?? []
+            components?.queryItems = existing + [URLQueryItem(name: "limit", value: "1000")]
             guard let url = components?.url else { throw AICloudError.badResponse }
             request = URLRequest(url: url)
-            request.setValue(config.apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue(Self.anthropicVersion, forHTTPHeaderField: "anthropic-version")
         case .openAI:
             request = URLRequest(url: config.baseURL.appendingPathComponent("models"))
-            if !config.apiKey.isEmpty {
-                request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-            }
         }
+        applyAuth(to: &request)
         request.timeoutInterval = 15
         let (data, status) = try await send(request)
         try Self.check(status: status, data: data)
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let list = object["data"] as? [[String: Any]] else {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let ids = AIOpenAIReply.modelIDs(object) else {
             throw AICloudError.badResponse
         }
-        return list.compactMap { item in
-            guard let id = item["id"] as? String, !id.isEmpty else { return nil }
-            // Gemini 的 OpenAI 兼容接口返回「models/gemini-…」，对话接口要不带前缀的名字。
-            return id.hasPrefix("models/") ? String(id.dropFirst("models/".count)) : id
-        }
+        return ids
     }
 
     /// Ollama 各模型的文件大小（字节），用它的原生接口 `GET {根地址}/api/tags`（`/v1` 去掉就是根地址）。
@@ -269,6 +267,20 @@ struct AICloudClient {
 
     // MARK: - 公共
 
+    /// 退档记在哪（`AIRetryMemory`）：同一个账号、地址、模型共用一档。
+    private var retryKey: String {
+        AIRetryMemory.key(accountID: config.accountID, baseURL: config.baseURL, model: config.model)
+    }
+
+    /// 鉴权头按服务商来（`AICloudAuth`，docs/ai-service/DESIGN.md §4.8）：Claude `x-api-key`，Cloudflare 网关地址只发
+    /// `cf-aig-authorization`、REST API 地址发 `Authorization` + `cf-aig-gateway-id`（都不发 `x-api-key`，网关才会用存在它那里的 Key），
+    /// 自定义 Claude 协议两种都带，OpenAI 兼容 `Authorization: Bearer`；Key 为空时一个都不带。
+    private func applyAuth(to request: inout URLRequest) {
+        for (field, value) in config.provider.auth(baseURL: config.baseURL, gateway: config.gateway).headers(key: config.apiKey) {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+    }
+
     private func send(_ request: URLRequest) async throws -> (Data, Int) {
         do {
             let (data, response) = try await Self.session.data(for: request)
@@ -298,12 +310,8 @@ struct AICloudClient {
         max(0, (value as? NSNumber)?.intValue ?? 0)
     }
 
-    /// 两家的错误体都是 `{"error": {"message": "..."}}`（Ollama 是 `{"error": "..."}`）。
+    /// 错误回复里的原因，见 `AICloudErrorBody`（Claude / OpenAI 兼容 / Ollama / Cloudflare AI Gateway 四种写法）。
     private static func errorMessage(_ data: Data) -> String {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
-        if let error = object["error"] as? [String: Any] {
-            return error["message"] as? String ?? ""
-        }
-        return object["error"] as? String ?? ""
+        AICloudErrorBody.message(data)
     }
 }
