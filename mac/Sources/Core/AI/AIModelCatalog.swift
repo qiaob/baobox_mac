@@ -43,6 +43,13 @@ final class AIModelCatalog: ObservableObject {
     /// 拉一次服务商的模型列表。地址不对或缺 Key 时不拉。
     func refresh(_ accountID: String) async {
         guard let config = AIModelStore.shared.accountConfig(accountID) else { return }
+        // Cloudflare 的 REST API 没有列模型的接口：下拉列表用内置的常用模型（发出前改写成 anthropic/…），不请求。
+        if config.cloudflareRESTURL != nil {
+            fetched[accountID] = nil
+            localSizes[accountID] = nil
+            statuses[accountID] = .idle
+            return
+        }
         statuses[accountID] = .loading
         do {
             let client = AICloudClient(config: config)

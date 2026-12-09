@@ -172,17 +172,20 @@ Anthropic 的 Key 不在这台 Mac 上；用量和日志在 Cloudflare 面板里
 
 1. 建一个 AI Gateway，打开「Authenticated Gateway」（鉴权）；
 2. 在网关的「Provider Keys」里存一把 Anthropic 的 Key；
-3. 建一个 API 令牌，权限选 AI Gateway Run 就够。
+3. 建一个 API 令牌，权限给 **AI Gateway Run** 和 **Workers AI Read**（用面板里的 REST API 地址要后一项）。
 
 然后在 Baobox 里「添加服务商 → Cloudflare AI Gateway（Claude）」：
 
-- **地址**：必填，填到 `/anthropic` 为止：`https://gateway.ai.cloudflare.com/v1/<账户 ID>/<网关名>/anthropic`
-  （网关的「API」页可以复制）。末尾不是 `/anthropic` 时下面会提示；不要把 `/v1/messages` 也复制进来。
-- **API Key** 一栏填网关令牌，不是 Anthropic 的 Key。Baobox 把它放在 `cf-aig-authorization` 请求头里发出，不发 `x-api-key`，
-  网关就用存在它那里的 Anthropic Key。
-- 模型和直连 Claude 一样（默认 `claude-haiku-5-5`），保存令牌后下拉列表就是 Anthropic 返回的全部模型。点「测试」确认通了。
+- **地址**：必填。在 Cloudflare 面板打开这个网关，复制「REST API」一节里「Anthropic Messages」那条
+  （`https://api.cloudflare.com/client/v4/accounts/<账户 ID>/ai/v1/messages`）。也可以填网关地址
+  `https://gateway.ai.cloudflare.com/v1/<账户 ID>/<网关名>/anthropic`（填到 `/anthropic` 为止）。两种都不是时下面会提示。
+- **网关**：填的是 REST API 地址时才出现。填面板上 `cf-aig-gateway-id:` 后面的值（比如 `main`）。留空走账户的 default 网关，
+  存在别的网关上的 Anthropic Key 用不到。
+- **API Key** 一栏填 Cloudflare 令牌，不是 Anthropic 的 Key。Baobox 不发 `x-api-key`，网关就用存在它那里的 Anthropic Key。
+- 模型和直连 Claude 一样（默认 `claude-haiku-5-5`）。用 REST API 地址时，Baobox 发出前会改成 Cloudflare 的写法
+  `anthropic/claude-haiku-5.5`，直接填这种写法也行；这种地址拉不到模型列表，下拉列表里是常用模型。点「测试」确认通了。
 
-令牌错了或被撤了，测试会报「API Key 无效」。
+令牌错了、被撤了，或者用 REST API 地址但令牌没有 Workers AI Read，测试会报「API Key 无效」。
 
 除了 API Key，这一栏的输入随打随存，不用点保存。
 

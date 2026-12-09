@@ -3,8 +3,13 @@ import Foundation
 /// 地址填得像不像样的提示（docs/ai-service/DESIGN.md §4.8、§4.9）。只用来在地址下面提示，不拦着保存。
 /// 只依赖 Foundation，进 `BaoboxTests`。末尾的 `/` 都不算。
 enum AICloudBaseURLHint {
-    /// Cloudflare AI Gateway 的地址要填到 `/anthropic` 这一层（Baobox 再拼 `/v1/messages`）。常见的填错是把整条
+    /// Cloudflare 预设认的两种地址：面板里「Anthropic Messages」那条 REST API 地址（`AICloudflareREST`），
+    /// 或填到 `/anthropic` 这一层的网关地址（Baobox 再拼 `/v1/messages`）。网关地址常见的填错是把整条
     /// `…/anthropic/v1/messages` 复制进来，或者只填到网关名。
+    static func isCloudflareAddress(_ url: URL) -> Bool {
+        AICloudflareREST.messagesURL(url) != nil || isCloudflareAnthropicPath(url.path)
+    }
+
     static func isCloudflareAnthropicPath(_ path: String) -> Bool {
         trimmed(path).lowercased().hasSuffix("/anthropic")
     }

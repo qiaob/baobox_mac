@@ -77,6 +77,15 @@ enum AICloudProvider: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 一次请求实际用的鉴权方式：Cloudflare 填的是 REST API 地址（`AICloudflareREST`）就用 `cloudflareREST`，其余同 `auth`。
+    /// 只有 Cloudflare 会按地址切换：别的服务商填了 api.cloudflare.com 的地址也照自己的方式带。
+    func auth(baseURL: URL, gateway: String) -> AICloudAuth {
+        if self == .cloudflareAnthropic, AICloudflareREST.messagesURL(baseURL) != nil {
+            return .cloudflareREST(gateway: gateway)
+        }
+        return auth
+    }
+
     /// 没填 Base URL 时用的地址（OpenAI 兼容的都到 `/v1` 这一层，请求再拼 `/chat/completions`）。
     /// 通义千问、Kimi 用国内站；海外账号把地址改成各自的国际站即可。
     var defaultBaseURL: String {
@@ -110,7 +119,7 @@ enum AICloudProvider: String, CaseIterable, Identifiable {
     /// 地址输入框的占位示例：有默认地址的就是默认地址；Cloudflare 网关和自定义没有默认地址，给个样子。
     var baseURLExample: String {
         switch self {
-        case .cloudflareAnthropic: return "https://gateway.ai.cloudflare.com/v1/<account-id>/<gateway>/anthropic"
+        case .cloudflareAnthropic: return "https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1/messages"
         case .openAICompatible: return "https://example.com/v1"
         case .anthropicCompatible: return "https://example.com/anthropic"
         default: return defaultBaseURL

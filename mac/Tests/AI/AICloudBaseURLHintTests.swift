@@ -24,6 +24,23 @@ final class AICloudBaseURLHintTests: XCTestCase {
         for path in bad { XCTAssertFalse(AICloudBaseURLHint.isCloudflareAnthropicPath(path), path) }
     }
 
+    /// Cloudflare 预设认两种地址：面板里的 REST API 地址，或到 /anthropic 的网关地址；别的（比如 REST 的 /ai/run）提示不对。
+    func testCloudflareAcceptsRESTOrGatewayAddress() throws {
+        let good = [
+            "https://api.cloudflare.com/client/v4/accounts/0123abcd/ai/v1/messages",
+            "https://api.cloudflare.com/client/v4/accounts/0123abcd/ai",
+            "https://gateway.ai.cloudflare.com/v1/0123abcd/main/anthropic",
+        ]
+        let bad = [
+            "https://api.cloudflare.com/client/v4/accounts/0123abcd/ai/run",
+            "https://api.cloudflare.com/client/v4/accounts/0123abcd/ai/v1/chat/completions",
+            "https://gateway.ai.cloudflare.com/v1/0123abcd/main/anthropic/v1/messages",
+            "https://gateway.ai.cloudflare.com/v1/0123abcd/main",
+        ]
+        for text in good { XCTAssertTrue(AICloudBaseURLHint.isCloudflareAddress(try XCTUnwrap(URL(string: text))), text) }
+        for text in bad { XCTAssertFalse(AICloudBaseURLHint.isCloudflareAddress(try XCTUnwrap(URL(string: text))), text) }
+    }
+
     /// Claude 协议的地址填到 `/v1/messages` 前面；带了 `/v1` 或整条接口地址的，拼出来是 `…/v1/v1/messages`。
     func testClaudeBaseMustNotIncludeTheEndpoint() {
         let fine = [

@@ -26,6 +26,17 @@ final class AICloudProviderTests: XCTestCase {
         }
     }
 
+    /// 只有 Cloudflare 按地址切换：REST API 地址用 Authorization + 网关 id，网关地址照旧；别的服务商填了 api.cloudflare.com 也不变。
+    func testCloudflareAuthFollowsTheAddress() throws {
+        let rest = try XCTUnwrap(URL(string: "https://api.cloudflare.com/client/v4/accounts/0123abcd/ai/v1/messages"))
+        let gatewayURL = try XCTUnwrap(URL(string: "https://gateway.ai.cloudflare.com/v1/0123abcd/main/anthropic"))
+        XCTAssertEqual(AICloudProvider.cloudflareAnthropic.auth(baseURL: rest, gateway: "main"), .cloudflareREST(gateway: "main"))
+        XCTAssertEqual(AICloudProvider.cloudflareAnthropic.auth(baseURL: gatewayURL, gateway: "main"), .cloudflareGateway)
+        for provider in AICloudProvider.allCases where provider != .cloudflareAnthropic {
+            XCTAssertEqual(provider.auth(baseURL: rest, gateway: "main"), provider.auth, provider.rawValue)
+        }
+    }
+
     func testProtocolPerProvider() {
         let claude: Set<AICloudProvider> = [.anthropic, .cloudflareAnthropic, .anthropicCompatible]
         for provider in AICloudProvider.allCases {

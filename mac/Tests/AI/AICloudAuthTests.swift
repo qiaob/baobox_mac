@@ -16,6 +16,25 @@ final class AICloudAuthTests: XCTestCase {
         XCTAssertNil(headers["Authorization"])
     }
 
+    /// Cloudflare REST API：令牌放 Authorization，网关名放 cf-aig-gateway-id；同样不带 x-api-key。
+    func testCloudflareRESTSendsBearerAndGatewayID() {
+        let headers = AICloudAuth.cloudflareREST(gateway: "main").headers(key: "cf-token")
+        XCTAssertEqual(headers, ["Authorization": "Bearer cf-token", "cf-aig-gateway-id": "main"])
+        XCTAssertNil(headers["x-api-key"])
+        XCTAssertNil(headers["cf-aig-authorization"])
+    }
+
+    /// 网关名空（或全是空白）就不带这个头，走账户的 default 网关；前后空白去掉；Key 空一个头都不带。
+    func testCloudflareRESTGatewayEdgeCases() {
+        XCTAssertEqual(AICloudAuth.cloudflareREST(gateway: "").headers(key: "t"), ["Authorization": "Bearer t"])
+        XCTAssertEqual(AICloudAuth.cloudflareREST(gateway: "  ").headers(key: "t"), ["Authorization": "Bearer t"])
+        XCTAssertEqual(AICloudAuth.cloudflareREST(gateway: " main\n").headers(key: "t"),
+                       ["Authorization": "Bearer t", "cf-aig-gateway-id": "main"])
+        XCTAssertEqual(AICloudAuth.cloudflareREST(gateway: "main").headers(key: ""), [:])
+        XCTAssertEqual(AICloudAuth.cloudflareREST(gateway: "main").headers(key: "Bearer t"),
+                       ["Authorization": "Bearer t", "cf-aig-gateway-id": "main"])
+    }
+
     /// 自定义 Claude 协议：两个头都带同一把 Key（有的接口只认 x-api-key，有的只认 Bearer）。
     func testCustomClaudeSendsBothHeaders() {
         XCTAssertEqual(AICloudAuth.apiKeyAndBearer.headers(key: "k1"), ["x-api-key": "k1", "Authorization": "Bearer k1"])

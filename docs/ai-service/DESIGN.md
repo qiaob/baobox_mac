@@ -109,8 +109,8 @@ AIFeatureSettings（Core/AI/AIFeature.swift）：功能 → 选择（UserDefault
 - 模型名输入框是组合框（`ModelComboBox`，NSComboBox）：可以从下拉列表里选，也能直接输入列表里没有的；打字时按列表自动补全。
 - 列表来源：
   1. **服务商返回的全部模型**：账号的 Key 存好（或地址指向本机）后自动拉取。Claude 用 `GET /v1/models?limit=1000`，
-     OpenAI 兼容用 `GET {base}/models`。经 Cloudflare AI Gateway 的 Claude 也是 `GET /v1/models`（网关转给 Anthropic，用网关上存的 Key，
-     2026-12-08 实测返回 14 个）。**Ollama 返回的就是本机已安装的模型**。Gemini 的 OpenAI 兼容接口返回的 id 带 `models/` 前缀，去掉再用。
+     OpenAI 兼容用 `GET {base}/models`。经 Cloudflare AI Gateway 网关地址的 Claude 也是 `GET /v1/models`（网关转给 Anthropic，用网关上存的 Key，
+     2026-12-08 实测返回 14 个）；Cloudflare 的 REST API 地址没有列模型的接口，不拉，直接用内置名单（§4.8）。**Ollama 返回的就是本机已安装的模型**。Gemini 的 OpenAI 兼容接口返回的 id 带 `models/` 前缀，去掉再用。
   2. **内置的常用名单**（`AICloudProvider.suggestedModels`）：没填 Key、拉取失败或服务商返回空时用。它只是起步建议，可能过时，以服务商返回的为准。
 - 去掉明显不是对话模型的（名字里带 embed、tts、whisper、dall-e、moderation、audio、realtime、transcribe、image、rerank、speech 等），去重；
   内置名单里有的排前面，其余按字母排。
@@ -184,7 +184,7 @@ MiniMax、阶跃星辰关不掉思考：「测试连接」把截断也算通（�
 | 服务 | 默认 Base URL | 默认模型 |
 |---|---|---|
 | Anthropic Claude | `https://api.anthropic.com` | `claude-haiku-5-5` |
-| Cloudflare AI Gateway（Claude） | 必填（`https://gateway.ai.cloudflare.com/v1/<账户 ID>/<网关名>/anthropic`） | `claude-haiku-5-5`，填的是网关令牌（§4.8） |
+| Cloudflare AI Gateway（Claude） | 必填：面板里的 REST API 地址（`https://api.cloudflare.com/client/v4/accounts/<账户 ID>/ai/v1/messages`）或网关地址（`https://gateway.ai.cloudflare.com/v1/<账户 ID>/<网关名>/anthropic`） | `claude-haiku-5-5`，填的是 Cloudflare 令牌（§4.8） |
 | OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
 | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` |
 | xAI Grok | `https://api.x.ai/v1` | `grok-4.3` |
@@ -289,7 +289,8 @@ Translate into <目标语言>:
 |---|---|---|
 | Anthropic Claude | `x-api-key: <Key>` | 不带（配置不完整，发不出去，§3.1） |
 | 自定义（Claude 协议） | `x-api-key: <Key>` 和 `Authorization: Bearer <Key>` 都带 | 不带（地址指向本机时可以不填） |
-| Cloudflare AI Gateway（Claude） | `cf-aig-authorization: Bearer <网关令牌>`，**不带 `x-api-key`** | 不带（配置不完整，发不出去） |
+| Cloudflare AI Gateway（Claude），网关地址 | `cf-aig-authorization: Bearer <令牌>`，**不带 `x-api-key`** | 不带（配置不完整，发不出去） |
+| Cloudflare AI Gateway（Claude），REST API 地址 | `Authorization: Bearer <令牌>` + `cf-aig-gateway-id: <网关名>`（没填网关名就不带），**不带 `x-api-key`** | 同上 |
 | 其余（OpenAI 兼容） | `Authorization: Bearer <Key>` | 不带（指向本机的服务可以不填） |
 
 **为什么专门做一个预设**：把 Anthropic 的 Key 存在 Cloudflare AI Gateway 上（BYOK），Baobox 里只放一把网关令牌——令牌只能调这个网关，
@@ -304,6 +305,28 @@ Translate into <目标语言>:
 - Key 一栏的占位文字、说明和链接换成网关令牌的说法；令牌只要 AI Gateway Run 权限。
 - 网关回 401（没带令牌、令牌错了或被撤了）照常归为 `unauthorized`（§4.5）。
 - 实测网关把当成 `x-api-key` 发的令牌也放行了（2026-12-08，文档没写），不依赖这一点。
+
+**REST API 地址（2026-12-09）**：Cloudflare 2026-05 起推 AI REST API，面板里网关的 Overview 页现在只显示这种地址
+（`api.cloudflare.com/client/v4/accounts/<账户 ID>/ai/…`，用 `cf-aig-gateway-id` 请求头选网关），旧的网关地址不显示了（没说废弃，照样能用）。
+用户照面板复制「Anthropic Messages」那条，旧版本拼成 `…/ai/v1/messages/v1/messages`、令牌放在 `cf-aig-authorization` 里，回 401。
+同一个预设两种地址都认，按地址自动区分（`AICloudflareREST.messagesURL`、`AICloudProvider.auth(baseURL:gateway:)`，都进 `BaoboxTests`）：
+
+- 认面板里的完整地址，也认只填到 `/ai/v1`、`/ai` 的；请求直接发到 `…/ai/v1/messages`，不再拼路径。同域名下别的接口
+  （`/ai/run`、`/ai/v1/chat/completions`）不是 Anthropic 格式，不认，地址下面提示（`AICloudBaseURLHint.isCloudflareAddress`）。
+- 鉴权：`Authorization: Bearer <令牌>`，网关名放 `cf-aig-gateway-id`。令牌要有 **Workers AI Read**（`/accounts/<id>/ai/*` 都要它；
+  只有 AI Gateway 权限的令牌回 401，code 10000），网关开了鉴权还要 AI Gateway Run。两项都给，两种地址就能共用一把令牌。
+- 网关名：账号多一个可选字段 `gateway`（`AICloudAccount`，旧数据读出来是 nil，旧版本读到会忽略）。设置页只在 Cloudflare 填了
+  REST API 地址时多显示一栏「网关」，留空就不带这个头，走账户的 default 网关——那里没存 Key，所以要填存了 Key 的那个（面板里写着
+  `cf-aig-gateway-id: main` 的那个值）。
+- 模型名：REST API 要「作者/模型」、版本号用点（`anthropic/claude-haiku-5.5`）。没带「作者/」的 Claude 模型名发出前改写
+  （`AICloudflareREST.modelName`：`claude-haiku-5-5` → `anthropic/claude-haiku-5.5`，末尾的日期去掉），带了的原样发。这样内置名单、
+  用户以前加的模型不用改，换地址也不用改模型。
+- 没有列模型的接口（文档只列了 `/ai/run`、`/ai/v1/chat/completions`、`/ai/v1/responses`、`/ai/v1/messages`），不拉，下拉列表用内置名单。
+- 「要快」参数照 Anthropic 直连处理（不放宽重试）：Cloudflare 模型页的示例本身就带 `thinking`、`output_config.effort`。
+- 错误回复是 api.cloudflare.com 的 v4 外壳 `{"success": false, "errors": [{"code", "message"}]}`，`AICloudErrorBody` 认得。
+- 用不用网关上存的 Key：Cloudflare 文档写的凭据顺序是「请求里带的服务商 Key → 网关上存的 Key（default 别名）→ Unified Billing（预充的 credits）」，
+  但没明说 REST API 也是这样。Baobox 不带服务商的 Key，按文档会用存的那把；没存 Key 的网关会走 Unified Billing。
+  想确保只用自己的 Key，在网关上打开「Require provider credentials」。
 
 ### 4.9 自定义（Claude 协议）（2026-12-09）
 

@@ -35,6 +35,14 @@ final class AICloudErrorBodyTests: XCTestCase {
         XCTAssertEqual(message(#"{"error":[{"code":2008,"message":"Invalid provider"}],"message":"Outer"}"#), "Invalid provider")
     }
 
+    /// Cloudflare REST API（api.cloudflare.com）的 v4 外壳：原因在 errors 数组里。
+    func testCloudflareV4Envelope() {
+        XCTAssertEqual(message(#"{"result":null,"success":false,"errors":[{"code":10000,"message":"Authentication error"}],"messages":[]}"#),
+                       "Authentication error")
+        XCTAssertEqual(message(#"{"success":false,"errors":[{"code":1},{"code":2,"message":""},{"code":3,"message":"Second"}]}"#), "Second")
+        XCTAssertEqual(message(#"{"success":false,"errors":[],"message":"Outer"}"#), "Outer")
+    }
+
     func testUnparseableOrUnknownShapesGiveEmpty() {
         for json in ["", "not json", "[]", "{}", #"{"error":[]}"#, #"{"error":42}"#, #"{"error":{"message":7}}"#,
                      #"{"error":[1,"x"]}"#, #"{"message":3}"#] {

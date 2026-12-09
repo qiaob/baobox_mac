@@ -49,6 +49,13 @@ struct AICloudConfig {
     let apiKey: String
     /// 哪个账号（出服务级错误时按账号冷却）。
     let accountID: String
+    /// Cloudflare REST API 用哪个网关（`cf-aig-gateway-id`）；空 = 账户的 default 网关。别的服务商不用。
+    var gateway = ""
+
+    /// Cloudflare 预设填的是 REST API 地址时，要 POST 的接口地址（`AICloudflareREST`）；其余 nil。
+    var cloudflareRESTURL: URL? {
+        provider == .cloudflareAnthropic ? AICloudflareREST.messagesURL(baseURL) : nil
+    }
 }
 
 /// 一次回复：文字 + 服务方报的 token 数（没报就是 0）。
@@ -92,14 +99,16 @@ struct AICloudClient {
     /// 采样参数（temperature 等）新版 API 一律不收，不发。
     private func anthropic(system: String?, user: String, maxTokens: Int, timeout: TimeInterval,
                            tuning: AIClaudeTuning) async throws -> AICloudCompletion {
-        var request = URLRequest(url: config.baseURL.appendingPathComponent("v1/messages"))
+        // Cloudflare 的 REST API 地址本身就是接口（不再拼 /v1/messages），模型名要写成 anthropic/claude-haiku-5.5。
+        let rest = config.cloudflareRESTURL
+        var request = URLRequest(url: rest ?? config.baseURL.appendingPathComponent("v1/messages"))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(to: &request)
         request.setValue(Self.anthropicVersion, forHTTPHeaderField: "anthropic-version")
         var body: [String: Any] = [
-            "model": config.model,
+            "model": rest == nil ? config.model : AICloudflareREST.modelName(config.model),
             "max_tokens": maxTokens,
             "messages": [["role": "user", "content": user]],
         ]
@@ -199,7 +208,8 @@ struct AICloudClient {
     // MARK: - 模型列表
 
     /// 服务商的模型 id（docs/ai-service/DESIGN.md §3.4）：Claude `GET /v1/models`，OpenAI 兼容 `GET {base}/models`
-    /// （Ollama 返回本机已安装的模型）。不过滤、不排序，交给 `AIModelCatalog`。
+    /// （Ollama 返回本机已安装的模型）。不过滤、不排序，交给 `AIModelCatalog`。Cloudflare 的 REST API 没有列模型的接口，
+    /// `AIModelCatalog` 不会来拉（`cloudflareRESTURL` 不为 nil 时）。
     func listModels() async throws -> [String] {
         var request: URLRequest
         switch config.provider.api {
@@ -262,11 +272,11 @@ struct AICloudClient {
         AIRetryMemory.key(accountID: config.accountID, baseURL: config.baseURL, model: config.model)
     }
 
-    /// 鉴权头按服务商来（`AICloudAuth`，docs/ai-service/DESIGN.md §4.8）：Claude `x-api-key`，Cloudflare 网关只发
-    /// `cf-aig-authorization`（不发 `x-api-key`，网关才会用存在它那里的 Key），自定义 Claude 协议两种都带，
-    /// OpenAI 兼容 `Authorization: Bearer`；Key 为空时一个都不带。
+    /// 鉴权头按服务商来（`AICloudAuth`，docs/ai-service/DESIGN.md §4.8）：Claude `x-api-key`，Cloudflare 网关地址只发
+    /// `cf-aig-authorization`、REST API 地址发 `Authorization` + `cf-aig-gateway-id`（都不发 `x-api-key`，网关才会用存在它那里的 Key），
+    /// 自定义 Claude 协议两种都带，OpenAI 兼容 `Authorization: Bearer`；Key 为空时一个都不带。
     private func applyAuth(to request: inout URLRequest) {
-        for (field, value) in config.provider.auth.headers(key: config.apiKey) {
+        for (field, value) in config.provider.auth(baseURL: config.baseURL, gateway: config.gateway).headers(key: config.apiKey) {
             request.setValue(value, forHTTPHeaderField: field)
         }
     }

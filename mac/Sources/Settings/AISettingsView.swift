@@ -234,6 +234,17 @@ struct AISettingsView: View {
                     caption(help.text, warning: help.warning)
                 }
             }
+            // 只有 Cloudflare 填了 REST API 地址才要选网关；别的时候不显示，界面和以前一样。
+            if isCloudflareREST(account) {
+                fieldRow("ai.settings.gateway") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("", text: accountBinding(account.id, \.gatewayName), prompt: Text(verbatim: "default"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                        caption(L("ai.settings.gatewayHelp"), warning: false)
+                    }
+                }
+            }
             fieldRow("ai.settings.apiKey") {
                 keyCell(account)
             }
@@ -422,6 +433,7 @@ struct AISettingsView: View {
             }
             return (L("ai.settings.modelsFailed \(message)"), true)
         case .idle:
+            if isCloudflareREST(account) { return (L("ai.settings.modelsCloudflare"), false) }
             return store.accountConfig(account.id) == nil ? (L("ai.settings.modelsSuggested"), false) : nil
         }
     }
@@ -439,7 +451,7 @@ struct AISettingsView: View {
         }
         switch account.kind {
         case .cloudflareAnthropic:
-            if let url = store.baseURL(of: account), !AICloudBaseURLHint.isCloudflareAnthropicPath(url.path) {
+            if let url = store.baseURL(of: account), !AICloudBaseURLHint.isCloudflareAddress(url) {
                 return (L("ai.settings.baseURLCloudflarePath"), true)
             }
             return (L("ai.settings.baseURLHelpCloudflare"), warning)
@@ -454,6 +466,12 @@ struct AISettingsView: View {
                 ? L("ai.settings.baseURLHelpCustom")
                 : L("ai.settings.baseURLHelpDefault \(account.kind.defaultBaseURL)"), warning)
         }
+    }
+
+    /// Cloudflare 账号填的是 REST API 地址（`AICloudflareREST`）：显示「网关」一栏，模型列表用内置的。
+    private func isCloudflareREST(_ account: AICloudAccount) -> Bool {
+        guard account.kind == .cloudflareAnthropic, let url = store.baseURL(of: account) else { return false }
+        return AICloudflareREST.messagesURL(url) != nil
     }
 
     private func keyHelp(_ account: AICloudAccount) -> String {

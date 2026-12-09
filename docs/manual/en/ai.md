@@ -192,18 +192,22 @@ Cloudflare dashboard. Set up Cloudflare first:
 
 1. Create an AI Gateway and turn on "Authenticated Gateway";
 2. Store an Anthropic key under the gateway's "Provider Keys";
-3. Create an API token; the AI Gateway Run permission is enough.
+3. Create an API token with **AI Gateway Run** and **Workers AI Read** (the second is needed for the dashboard's REST API address).
 
 Then in Baobox choose "Add Provider → Cloudflare AI Gateway (Claude)":
 
-- **Base URL**: required, up to `/anthropic`: `https://gateway.ai.cloudflare.com/v1/<account ID>/<gateway>/anthropic`
-  (copy it from the gateway's API page). You'll see a note if it doesn't end in `/anthropic`; don't include `/v1/messages`.
-- The **API key** field takes the gateway token, not an Anthropic key. Baobox sends it in the `cf-aig-authorization` header
-  and never sends `x-api-key`, so the gateway uses the Anthropic key stored on it.
-- Models work as with Claude directly (default `claude-haiku-5-5`); once the token is saved, the list shows every model
-  Anthropic returns. Click "Test" to check the connection.
+- **Base URL**: required. Open the gateway in the Cloudflare dashboard and copy the "Anthropic Messages" address under
+  REST API (`https://api.cloudflare.com/client/v4/accounts/<account ID>/ai/v1/messages`). A gateway address also works:
+  `https://gateway.ai.cloudflare.com/v1/<account ID>/<gateway>/anthropic` (up to `/anthropic`). You'll see a note if it's neither.
+- **Gateway**: shown only for a REST API address. Enter the value after `cf-aig-gateway-id:` in the dashboard (e.g. `main`).
+  Leave it empty to use the account's default gateway, which can't use an Anthropic key stored on another gateway.
+- The **API key** field takes your Cloudflare token, not an Anthropic key. Baobox never sends `x-api-key`, so the gateway
+  uses the Anthropic key stored on it.
+- Models work as with Claude directly (default `claude-haiku-5-5`). With a REST API address, Baobox rewrites the name to
+  Cloudflare's form `anthropic/claude-haiku-5.5` before sending (you can also type that form); that address has no model list,
+  so the menu shows common models. Click "Test" to check the connection.
 
-A wrong or revoked token makes the test report a rejected key.
+A wrong or revoked token, or a REST API address with a token lacking Workers AI Read, makes the test report a rejected key.
 
 Apart from the API key, fields in this pane save as you type.
 
