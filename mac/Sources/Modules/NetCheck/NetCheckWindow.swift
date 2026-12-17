@@ -3,9 +3,9 @@ import SwiftUI
 
 // MARK: - 窗口控制器
 
-/// 窗口里的四页（顶部分段切换）：IP 检测、测速、诊断、端口。
+/// 窗口里的五页（顶部分段切换）：IP 检测、测速、诊断、路由、端口。
 enum NetCheckPage: Hashable {
-    case ip, speed, diag, ports
+    case ip, speed, diag, trace, ports
 }
 
 /// 窗口此刻在哪一页：菜单 / 快速入口打开窗口时可以指定。
@@ -16,8 +16,8 @@ final class NetCheckWindowState: ObservableObject {
     private init() {}
 }
 
-/// 网络检测窗口：IP 检测（一张表，也承载 WebRTC 探测用的隐藏 WebView）、测速、诊断与本机端口四页。
-/// 见 docs/netcheck/COMPARE.md §1、docs/netcheck/SPEED.md §1.3。
+/// 网络检测窗口：IP 检测（一张表，也承载 WebRTC 探测用的隐藏 WebView）、测速、诊断、路由与本机端口五页。
+/// 见 docs/netcheck/COMPARE.md §1、docs/netcheck/SPEED.md §1.3、docs/netcheck/TRACEROUTE.md §1。
 @MainActor
 final class NetCheckWindowController: NSObject, NSWindowDelegate {
     static let shared = NetCheckWindowController()
@@ -54,6 +54,9 @@ final class NetCheckWindowController: NSObject, NSWindowDelegate {
             NetSpeedTestSession.shared.start()
         case .diag:
             NetDiagSession.shared.runServiceChecks()
+        case .trace:
+            // 目标要用户填：这里只是打开那一页
+            break
         case .ports:
             NetPortSession.shared.refresh()
         }
@@ -63,6 +66,12 @@ final class NetCheckWindowController: NSObject, NSWindowDelegate {
     func showDiagnostic(target: String) {
         show(page: .diag, start: false)
         NetDiagSession.shared.runDiagnostic(raw: target)
+    }
+
+    /// 打开路由页并追踪给定目标（快速入口文字动作、诊断页的「追踪路由」）。
+    func showTrace(target: String) {
+        show(page: .trace, start: false)
+        NetTraceSession.shared.start(raw: target)
     }
 
     /// 打开本机端口页并按搜索词过滤刷新（供快速入口 `:3000` 等调用）。
@@ -76,6 +85,7 @@ final class NetCheckWindowController: NSObject, NSWindowDelegate {
         // 测速与诊断随窗口停（IP 检测照旧：关窗口不打断）
         NetSpeedTestSession.shared.stop()
         NetDiagSession.shared.stopAll()
+        NetTraceSession.shared.stopAll()
     }
 }
 
@@ -91,6 +101,7 @@ struct NetCheckRootView: View {
                 Text("netcheck.page.ip").tag(NetCheckPage.ip)
                 Text("netcheck.page.speed").tag(NetCheckPage.speed)
                 Text("netcheck.page.diag").tag(NetCheckPage.diag)
+                Text("netcheck.page.trace").tag(NetCheckPage.trace)
                 Text("netcheck.page.ports").tag(NetCheckPage.ports)
             } label: {
                 EmptyView()
@@ -104,6 +115,7 @@ struct NetCheckRootView: View {
             case .ip: NetCheckIPView()
             case .speed: NetSpeedPageView()
             case .diag: NetCheckDiagView()
+            case .trace: NetCheckTraceView()
             case .ports: NetCheckPortView()
             }
         }

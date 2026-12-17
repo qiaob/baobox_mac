@@ -26,6 +26,11 @@ struct NetCheckDiagView: View {
                     .font(.headline)
                 Spacer()
                 if let report = session.report {
+                    Button("netcheck.diag.trace") {
+                        NetCheckWindowController.shared.showTrace(target: report.target.host)
+                    }
+                    .controlSize(.small)
+                    .disabled(session.diagnosing)
                     Button(copied ? "netcheck.window.copied" : "netcheck.window.copy") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(NetCheckText.diagReport(report), forType: .string)
