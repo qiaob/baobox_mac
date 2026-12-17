@@ -34,6 +34,8 @@ final class NetTraceSession: ObservableObject {
     @Published private(set) var hops: [NetTraceHop] = []
     @Published private(set) var ending: NetTraceEnding?
     @Published private(set) var startedAt: Date?
+    /// 去目标的流量走的隧道网卡（`utun5`）；不走隧道是 nil（TRACEROUTE.md §6）
+    @Published private(set) var tunnelInterface: String?
     /// 没到达时 traceroute 在 stderr 报的发包错误（`sendto: Host is down`），给状态行下面一行说明
     @Published private(set) var sendError: String?
     @Published private(set) var finishedAt: Date?
@@ -99,6 +101,7 @@ final class NetTraceSession: ObservableObject {
         owners = [:]
         ending = nil
         sendError = nil
+        tunnelInterface = nil
         startedAt = Date()
         finishedAt = nil
         running = true
@@ -114,12 +117,15 @@ final class NetTraceSession: ObservableObject {
         let isLiteral = target.isLiteral
         DispatchQueue.global(qos: .userInitiated).async {
             let resolved: Result<String, NetCheckFailure> = isLiteral ? .success(hostName) : NetTraceResolver.resolve(hostName)
+            let interface = (try? resolved.get()).flatMap(NetTraceResolver.routeInterface)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let session = NetTraceSession.shared
                     guard session.generation == current else { return }
                     switch resolved {
-                    case .success(let ip): session.launch(ip: ip, generation: current)
+                    case .success(let ip):
+                        session.tunnelInterface = interface.flatMap { NetTraceLogic.isTunnelInterface($0) ? $0 : nil }
+                        session.launch(ip: ip, generation: current)
                     case .failure(let why): session.finish(.failed(why.message))
                     }
                 }
@@ -312,14 +318,22 @@ final class NetTraceSession: ObservableObject {
             parts.append(L("netcheck.trace.local"))
         } else if let owner = owners[address] {
             parts.append(NetCheckText.traceOwner(owner))
+            if NetTraceLogic.isDoDBlock(address) { parts.append(L("netcheck.trace.dodNote")) }
         }
         return parts.joined(separator: " · ")
     }
 
     /// 走在 TUN 模式的 VPN / 代理里（TRACEROUTE.md §6）。
-    var behindTunnel: Bool {
-        guard let targetIP else { return false }
-        return NetTraceLogic.behindTunnel(target: targetIP, hops: hops)
+    /// 隧道提示，没有就 nil：Tailscale 出口节点 > 隧道网卡 > Fake-IP（TRACEROUTE.md §6）。
+    var tunnelNote: String? {
+        guard let targetIP else { return nil }
+        if let node = NetTraceLogic.tailscaleExitNode(hops, names: names) {
+            return L("netcheck.trace.tunnel.tailscale \(node)")
+        }
+        if let tunnelInterface {
+            return L("netcheck.trace.tunnel.interface \(tunnelInterface)")
+        }
+        return NetTraceLogic.behindTunnel(target: targetIP, hops: hops) ? L("netcheck.trace.tunnelNote") : nil
     }
 
     /// 复制用的整段文本。
@@ -331,6 +345,7 @@ final class NetTraceSession: ObservableObject {
         if let ending {
             lines.append(NetCheckText.traceEnding(ending, hops: hops.last?.index ?? 0))
         }
+        if let tunnelNote { lines.append(tunnelNote) }
         lines.append("")
         lines.append(contentsOf: NetTraceLogic.reportLines(hops) { self.detail(for: $0) })
         return lines.joined(separator: "\n")
@@ -448,6 +463,12 @@ enum NetTraceResolver {
             return .failure(NetCheckFailure(L("netcheck.trace.error.noAddress \(host)")))
         }
         return .success(picked)
+    }
+
+    /// 去这个地址的流量从哪块网卡出去（`route -n get`，只读本机路由表）。会阻塞：后台调用。
+    static func routeInterface(_ address: String) -> String? {
+        let arguments = NetTraceLogic.isIPv6(address) ? ["-n", "get", "-inet6", address] : ["-n", "get", address]
+        return Shell.output("/sbin/route", arguments).flatMap(NetTraceLogic.routeInterface)
     }
 
     /// 反查主机名，查不到给 nil。回调在后台线程。

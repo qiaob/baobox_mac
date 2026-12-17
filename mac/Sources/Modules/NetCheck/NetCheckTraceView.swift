@@ -27,9 +27,9 @@ struct NetCheckTraceView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            if session.behindTunnel {
+            if let note = session.tunnelNote {
                 Label {
-                    Text("netcheck.trace.tunnelNote")
+                    Text(verbatim: note)
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: {

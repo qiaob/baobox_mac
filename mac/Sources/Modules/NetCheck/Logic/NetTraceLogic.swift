@@ -221,7 +221,6 @@ enum NetTraceLogic {
         silentTail(hops) >= NetTracePlan.silentStopHops
     }
 
-    /// 走在 TUN 模式的 VPN / 代理里：目标被解析成 Fake-IP，或第一个回复的路由器就是 Fake-IP 段（TRACEROUTE.md §6）。
     /// 去掉 traceroute 夹在 stdout 里的发包失败文字（`traceroute: wrote 10.0.0.9 48 chars, ret=-1`，traceroute6 同样格式）。
     static func removeSendErrors(_ line: String) -> String {
         guard line.contains(": wrote ") else { return line }
@@ -229,10 +228,43 @@ enum NetTraceLogic {
                                          with: " ", options: .regularExpression)
     }
 
+    /// 走在 TUN 模式的 VPN / 代理里：目标被解析成 Fake-IP，或第一个回复的路由器就是 Fake-IP 段（TRACEROUTE.md §6）。
     static func behindTunnel(target: String, hops: [NetTraceHop]) -> Bool {
         if NetCheckLogic.isFakeIP(target) { return true }
         guard let firstAddress = hops.lazy.compactMap({ $0.addresses.first }).first else { return false }
         return NetCheckLogic.isFakeIP(firstAddress)
+    }
+
+    /// `route -n get <ip>` 输出里的出口网卡（`  interface: utun5`）。没有就 nil。
+    static func routeInterface(_ output: String) -> String? {
+        for line in output.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("interface:") else { continue }
+            let name = trimmed.dropFirst("interface:".count).trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : name
+        }
+        return nil
+    }
+
+    /// 隧道网卡：Tailscale / WireGuard / 各家 VPN 与代理的 TUN 模式（utun）、IPsec、PPP（L2TP / PPTP）、tun / tap。
+    static func isTunnelInterface(_ name: String) -> Bool {
+        ["utun", "ipsec", "ppp", "tun", "tap"].contains { prefix in
+            name.hasPrefix(prefix) && name.dropFirst(prefix.count).allSatisfy(\.isNumber)
+        }
+    }
+
+    /// 第一个回复的路由器反查到 `*.ts.net`：走的是 Tailscale 出口节点，返回它的机器名（第一段）。
+    static func tailscaleExitNode(_ hops: [NetTraceHop], names: [String: String]) -> String? {
+        guard let first = hops.lazy.compactMap({ $0.addresses.first }).first,
+              var name = names[first]?.lowercased() else { return nil }
+        if name.hasSuffix(".") { name.removeLast() }
+        guard name.hasSuffix(".ts.net"), let machine = name.split(separator: ".").first else { return nil }
+        return String(machine)
+    }
+
+    /// 11.0.0.0/8：登记在美国国防部（AS749），很多云厂商拿它当机房内部地址，归属查出来是国防部也不代表真在那儿。
+    static func isDoDBlock(_ address: String) -> Bool {
+        NetCheckLogic.ipv4Bytes(stripScope(address))?.first == 11
     }
 
     /// 不外查归属的地址：局域网、运营商 NAT、Fake-IP……（`NetCheckLogic.isPublic` 为假）

@@ -110,6 +110,39 @@ final class NetTraceLogicTests: XCTestCase {
         XCTAssertTrue(NetTraceLogic.reached(hops, target: "fe80::1%en0"))
     }
 
+    /// 2026-12-17 本机开着 Tailscale 出口节点时 `route -n get 1.1.1.1` 的真实输出。
+    func testRouteInterface() {
+        let output = """
+           route to: 1.1.1.1
+        destination: default
+               mask: default
+          interface: utun5
+              flags: <UP,DONE,CLONING,STATIC,GLOBAL>
+        """
+        XCTAssertEqual(NetTraceLogic.routeInterface(output), "utun5")
+        XCTAssertNil(NetTraceLogic.routeInterface("route: writing to routing socket: not in table"))
+        for tunnel in ["utun5", "utun0", "ipsec0", "ppp0", "tun1", "tap0"] {
+            XCTAssertTrue(NetTraceLogic.isTunnelInterface(tunnel), tunnel)
+        }
+        for plain in ["en0", "en7", "bridge100", "lo0", "utunx", "pppoe"] {
+            XCTAssertFalse(NetTraceLogic.isTunnelInterface(plain), plain)
+        }
+    }
+
+    func testTailscaleExitNode() {
+        let hops = parse(" 1  * * *\n 2  100.64.65.186  8.1 ms  8.9 ms  8.6 ms\n")
+        XCTAssertEqual(NetTraceLogic.tailscaleExitNode(hops, names: ["100.64.65.186": "tailscale-exit-stg-1b.tailad04c6.ts.net."]),
+                       "tailscale-exit-stg-1b")
+        XCTAssertNil(NetTraceLogic.tailscaleExitNode(hops, names: ["100.64.65.186": "router.lan"]))
+        XCTAssertNil(NetTraceLogic.tailscaleExitNode(hops, names: [:]))
+    }
+
+    func testDoDBlock() {
+        XCTAssertTrue(NetTraceLogic.isDoDBlock("11.74.195.117"))
+        XCTAssertFalse(NetTraceLogic.isDoDBlock("110.74.195.117"))
+        XCTAssertFalse(NetTraceLogic.isDoDBlock("2606:4700::11"))
+    }
+
     func testIgnoresHeaderAndErrors() {
         var parser = NetTraceParser()
         XCTAssertFalse(parser.consume("traceroute to 1.1.1.1 (1.1.1.1), 30 hops max, 48 byte packets"))
