@@ -262,9 +262,10 @@ enum NetTraceLogic {
         return String(machine)
     }
 
-    /// 11.0.0.0/8：登记在美国国防部（AS749），很多云厂商拿它当机房内部地址，归属查出来是国防部也不代表真在那儿。
-    static func isDoDBlock(_ address: String) -> Bool {
-        NetCheckLogic.ipv4Bytes(stripScope(address))?.first == 11
+    /// 11.0.0.0/8 且归属查出来是美国国防部（AS749）：很多云厂商拿这段当机房内部地址，登记信息（国家、城市、国防部）都不代表真在那儿，
+    /// 归属整行换成一句短的（TRACEROUTE.md §6）。ASN 不是 749 的照常显示。
+    static func isDoDRegistered(_ address: String, asn: Int?) -> Bool {
+        asn == 749 && NetCheckLogic.ipv4Bytes(stripScope(address))?.first == 11
     }
 
     /// 不外查归属的地址：局域网、运营商 NAT、Fake-IP……（`NetCheckLogic.isPublic` 为假）

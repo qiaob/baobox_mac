@@ -317,8 +317,11 @@ final class NetTraceSession: ObservableObject {
         if NetTraceLogic.isLocal(address) {
             parts.append(L("netcheck.trace.local"))
         } else if let owner = owners[address] {
-            parts.append(NetCheckText.traceOwner(owner))
-            if NetTraceLogic.isDoDBlock(address) { parts.append(L("netcheck.trace.dodNote")) }
+            if NetTraceLogic.isDoDRegistered(address, asn: owner.asn) {
+                parts.append(L("netcheck.trace.dodOwner"))
+            } else {
+                parts.append(NetCheckText.traceOwner(owner))
+            }
         }
         return parts.joined(separator: " · ")
     }

@@ -137,10 +137,13 @@ final class NetTraceLogicTests: XCTestCase {
         XCTAssertNil(NetTraceLogic.tailscaleExitNode(hops, names: [:]))
     }
 
-    func testDoDBlock() {
-        XCTAssertTrue(NetTraceLogic.isDoDBlock("11.74.195.117"))
-        XCTAssertFalse(NetTraceLogic.isDoDBlock("110.74.195.117"))
-        XCTAssertFalse(NetTraceLogic.isDoDBlock("2606:4700::11"))
+    func testDoDRegistered() {
+        XCTAssertTrue(NetTraceLogic.isDoDRegistered("11.74.195.117", asn: 749))
+        // 11.x 但归属不是国防部：照常显示
+        XCTAssertFalse(NetTraceLogic.isDoDRegistered("11.74.195.117", asn: 16509))
+        XCTAssertFalse(NetTraceLogic.isDoDRegistered("11.74.195.117", asn: nil))
+        XCTAssertFalse(NetTraceLogic.isDoDRegistered("110.74.195.117", asn: 749))
+        XCTAssertFalse(NetTraceLogic.isDoDRegistered("2606:4700::11", asn: 749))
     }
 
     func testIgnoresHeaderAndErrors() {
