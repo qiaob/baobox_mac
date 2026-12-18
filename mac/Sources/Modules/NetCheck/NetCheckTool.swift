@@ -69,7 +69,7 @@ final class NetCheckTool: ToolModule {
 
     func hotkeys() -> [HotkeyDefinition] { [] }
 
-    /// 快速入口：测速、IP 检测、网络诊断、本机端口、菜单栏网速开关，以及针对 URL 和 `:端口` 的文字动作。不加快捷键（约定 6）。
+    /// 快速入口：测速、IP 检测、网络诊断、路由追踪、本机端口、菜单栏网速开关，以及针对 URL 和 `:端口` 的文字动作。不加快捷键（约定 6）。
     func launcherCommands() -> [LauncherCommand] {
         let liveOn = NetCheckSettings.liveSpeedEnabled
         return [
@@ -84,6 +84,11 @@ final class NetCheckTool: ToolModule {
             LauncherCommand(id: "netcheck.diag", title: L("netcheck.menu.diag"),
                             keywords: ["diag", "ping", "dns", "tls", "http", "诊断", "连通性"], symbolName: "stethoscope") { _ in
                 NetCheckWindowController.shared.show(page: .diag, start: true)
+            },
+            LauncherCommand(id: "netcheck.traceroute", title: L("netcheck.menu.trace"),
+                            keywords: ["traceroute", "tracert", "mtr", "route", "hop", "路由", "追踪", "跳"],
+                            symbolName: "point.topleft.down.to.point.bottomright.curvepath") { _ in
+                NetCheckWindowController.shared.show(page: .trace)
             },
             LauncherCommand(id: "netcheck.ports", title: L("netcheck.menu.ports"),
                             keywords: ["port", "ports", "lsof", "kill", "端口", "监听", "占用"], symbolName: "door.left.hand.open") { _ in
@@ -102,6 +107,16 @@ final class NetCheckTool: ToolModule {
                 appliesTo: { NetDiagLogic.parseTarget($0) != nil }
             ) { text in
                 NetCheckWindowController.shared.showDiagnostic(target: text)
+            },
+            LauncherCommand.textAction(
+                id: "netcheck.traceTarget",
+                title: L("netcheck.launcher.traceTarget"),
+                symbolName: "point.topleft.down.to.point.bottomright.curvepath",
+                suggestion: LauncherSuggestionTraits(kinds: [.url], priority: 40),
+                hint: "要追踪路由的域名、网址或 IP",
+                appliesTo: { NetTraceLogic.target($0) != nil }
+            ) { text in
+                NetCheckWindowController.shared.showTrace(target: text)
             },
             LauncherCommand.textAction(
                 id: "netcheck.findPort",
@@ -133,6 +148,7 @@ final class NetCheckTool: ToolModule {
     func willTerminate() {
         NetSpeedTestSession.shared.stop()
         NetDiagSession.shared.stopAll()
+        NetTraceSession.shared.stopAll()
         NetSpeedStatusItem.shared.shutdown()
     }
 }

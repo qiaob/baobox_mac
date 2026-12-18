@@ -362,3 +362,44 @@ enum NetCheckText {
         return lines.joined(separator: "\n")
     }
 }
+
+// MARK: - 路由追踪（docs/netcheck/TRACEROUTE.md §4）
+
+extension NetCheckText {
+    /// 「新加坡 · Singtel · AS7473」
+    static func traceOwner(_ info: NetCheckIPInfo) -> String {
+        var parts: [String] = []
+        let code = NetCheckCountry.code(info.countryCode.isEmpty ? nil : info.countryCode, name: info.country)
+        if !info.country.isEmpty || !info.city.isEmpty {
+            parts.append(place(code: code, country: info.country, city: info.city))
+        }
+        let network = info.network.isEmpty ? info.company : info.network
+        if !network.isEmpty { parts.append(network) }
+        if let asn = info.asn { parts.append("AS\(asn)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// 「example.com (1.2.3.4)」；目标就是 IP 或还没解析出来时只写一个。
+    static func traceHeadline(host: String, ip: String?) -> String {
+        guard let ip, !NetCheckLogic.sameAddress(ip, host) else { return host }
+        return "\(host) (\(ip))"
+    }
+
+    static func traceEnding(_ ending: NetTraceEnding, hops: Int) -> String {
+        switch ending {
+        case .reached: return L("netcheck.trace.ending.reached \(hops)")
+        case .notReached:
+            // traceroute 自己提前停了（收到 !H / !N 这类不可达，或目标换了个地址回）：不说「30 跳内」
+            guard hops < NetTracePlan.maxHops else { return L("netcheck.trace.ending.notReached \(NetTracePlan.maxHops)") }
+            return L("netcheck.trace.ending.endedEarly \(hops)")
+        case .silent: return L("netcheck.trace.ending.silent \(NetTracePlan.silentStopHops)")
+        case .stopped: return L("netcheck.trace.ending.stopped")
+        case .failed(let why): return L("netcheck.trace.ending.failed \(why)")
+        }
+    }
+
+    /// 「用时 12 秒」
+    static func traceElapsed(from start: Date, to end: Date) -> String {
+        L("netcheck.trace.elapsed \(max(0, Int(end.timeIntervalSince(start).rounded())))")
+    }
+}
