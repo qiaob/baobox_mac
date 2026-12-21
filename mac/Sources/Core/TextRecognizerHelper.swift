@@ -40,9 +40,14 @@ enum TextRecognizerHelper {
         exit(0)
     }
 
-    /// 后台线程调。失败返回 nil。
+    /// 后台线程调。失败返回 nil。新进程也可能赶上编译模型、当场失效（实测遇到过），再换一个就好：最多试两次。
     static func run(_ request: Request, image: CGImage) -> Response? {
-        guard let executable = Bundle.main.executableURL, let input = encoded(image),
+        guard let input = encoded(image) else { return nil }
+        return runOnce(request, input: input) ?? runOnce(request, input: input)
+    }
+
+    private static func runOnce(_ request: Request, input: Data) -> Response? {
+        guard let executable = Bundle.main.executableURL,
               let argument = (try? JSONEncoder().encode(request)).map({ String(decoding: $0, as: UTF8.self) }) else { return nil }
         let process = Process(), stdin = Pipe(), stdout = Pipe()
         process.executableURL = executable

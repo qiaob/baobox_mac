@@ -395,10 +395,25 @@ enum WindowReader {
     /// 最前面那扇窗里的网页还在加载。不是网页、说不清的都当加载完了。
     static func isLoading(pid: pid_t) -> Bool { page(pid: pid)?.isLoading ?? false }
 
-    /// 最前面那扇窗的编号和位置。
-    static func frontFrame(pid: pid_t) -> (id: Int, frame: CGRect)? {
+    /// 最前面那扇窗，和它是不是进出全屏时的过渡窗口（没标题、里面什么都没有，或只是一条窄条）。
+    static func frontState(pid: pid_t) -> (id: Int, frame: CGRect, isPassing: Bool)? {
         let app = application(pid)
-        return front(readableWindows(pid: pid, app: app), app).map { ($0.window.id, $0.window.frame) }
+        guard let found = front(readableWindows(pid: pid, app: app), app) else { return nil }
+        let frame = found.window.frame
+        let isStrip = frame.height < 120 && frame.width > 600
+        return (found.window.id, frame, isStrip || ((string(copy(found.handle, kAXTitleAttribute)) ?? "").isEmpty && isEmpty(found.handle)))
+    }
+
+    private static func isEmpty(_ window: AXUIElement) -> Bool {
+        var queue = [window], seen = 0
+        while !queue.isEmpty, seen < 80 {
+            let node = queue.removeFirst()
+            seen += 1
+            let role = string(copy(node, kAXRoleAttribute)) ?? ""
+            if role == "AXWebArea" || role == "AXStaticText" || controlRoles.contains(role) { return false }
+            queue += elements(copy(node, kAXChildrenAttribute))
+        }
+        return queue.isEmpty
     }
 
     /// 光标在网页里面（不是地址栏这类 App 自己的输入框）。
@@ -412,21 +427,26 @@ enum WindowReader {
         return false
     }
 
-    /// 最前面那扇窗里的网页；没有网页为 nil。
+    /// 最前面那扇窗里的网页；没有网页为 nil。取最大的一块：浏览器的地址栏联想框也可能是用网页画的。
     static func page(pid: pid_t) -> (address: String?, isLoading: Bool)? {
         let app = application(pid)
         guard let window = front(readableWindows(pid: pid, app: app), app)?.handle else { return nil }
         var queue = [window], seen = 0
-        while !queue.isEmpty, seen < 300 {
+        var best: (node: AXUIElement, area: CGFloat)?
+        while !queue.isEmpty, seen < 400 {
             let node = queue.removeFirst()
             seen += 1
-            if string(copy(node, kAXRoleAttribute)) == "AXWebArea" {
-                return ((copy(node, "AXURL") as? URL)?.absoluteString,
-                        copy(node, "AXLoaded") as? Bool == false || copy(node, "AXElementBusy") as? Bool == true)
+            guard string(copy(node, kAXRoleAttribute)) == "AXWebArea" else {
+                queue += elements(copy(node, kAXChildrenAttribute))
+                continue
             }
-            queue += elements(copy(node, kAXChildrenAttribute))
+            let area = frame(of: node).map { $0.width * $0.height } ?? 0
+            if best == nil || area > (best?.area ?? 0) { best = (node, area) }
         }
-        return nil
+        return best.map {
+            ((copy($0.node, "AXURL") as? URL)?.absoluteString,
+             copy($0.node, "AXLoaded") as? Bool == false || copy($0.node, "AXElementBusy") as? Bool == true)
+        }
     }
 
     /// `inner` 就是 `outer`，或者在它里面。到 App 那一层为止。

@@ -408,6 +408,11 @@ final class AIGuideService: ObservableObject {
         snapshots.contains { $0.client == client && $0.pid == pid && $0.windowID == window }
     }
 
+    /// 这个 AI 最近读的那扇窗。
+    func lastRead(pid: pid_t, client: String) -> Int? {
+        snapshots.last { $0.client == client && $0.pid == pid }?.windowID
+    }
+
     /// 按窗口号找：读过的才算。
     func snapshot(window: Int, client: String) throws -> Snapshot {
         guard let found = snapshots.last(where: { $0.windowID == window && $0.client == client }) else {

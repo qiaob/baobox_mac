@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import os
 
 /// 替用户动手的五个工具（docs/ai-guide/ACTIONS.md）。总开关单独一个，默认关。
 extension AIGuideService {
@@ -557,6 +558,8 @@ extension AIGuideService {
     /// 在地址栏里按了回车：页面多半要换，换之前读到的都是旧的。
     private struct LeavingPage { let address: String? }
 
+    private static let pageLog = Logger(subsystem: "com.baobox.app", category: "aiguide")
+
     private func leavingPage(_ subject: Subject) async -> LeavingPage? {
         let pid = subject.pid
         return await Self.touching(pid) {
@@ -569,12 +572,18 @@ extension AIGuideService {
     /// 等到页面换了、加载完了（最多 `limit` 秒）。没等到就返回要告诉 AI 的话。
     private func waitForPage(_ subject: Subject, leaving: LeavingPage?, _ client: String, _ generation: Int) async throws -> String? {
         let pid = subject.pid, start = Date()
-        var hasLeft = leaving == nil
+        var hasLeft = leaving == nil, lastState = ""
         while true {
             let page = await Self.touching(pid) { WindowReader.page(pid: pid) }
             try stillGoing(client, generation)
             guard let page else { return nil }
-            if page.isLoading || page.address != leaving?.address { hasLeft = true }
+            // 只认网页自己的地址变没变：地址栏的字、「正在加载」在旧页面上就会变。
+            if page.address != leaving?.address { hasLeft = true }
+            let state = "left \(hasLeft) loading \(page.isLoading)"
+            if leaving != nil, state != lastState {
+                Self.pageLog.notice("page after return: \(state, privacy: .public) at \(Date().timeIntervalSince(start), format: .fixed(precision: 1))s")
+                lastState = state
+            }
             if hasLeft, !page.isLoading { return nil }
             guard Date().timeIntervalSince(start) < (leaving == nil ? 4 : 8) else {
                 return hasLeft ? "The page is still loading, so this may be incomplete. Look again in a moment."
@@ -584,17 +593,18 @@ extension AIGuideService {
         }
     }
 
-    /// 窗口在变（进出全屏时，最前面的会是一条过渡用的窄条）：等它定下来，最多 3 秒。
-    private func waitForWindow(_ subject: Subject) async {
+    /// 窗口在变（进出全屏时，最前面的会是过渡用的空窗口）：等它定下来，最多 4 秒。返回还没定下来时该读的那扇：AI 之前读的。
+    private func waitForWindow(_ subject: Subject, _ client: String) async -> Int? {
         let pid = subject.pid
         var last: (id: Int, frame: CGRect)?
-        for turn in 0..<12 {
+        for turn in 0..<16 {
             try? await Task.sleep(nanoseconds: 250_000_000)
-            let now = await Self.touching(pid) { WindowReader.frontFrame(pid: pid) }
-            let isStrip = now.map { $0.frame.height < 120 && $0.frame.width > 600 } ?? false
-            if turn > 0, !isStrip, now?.id == last?.id, now?.frame == last?.frame { return }
-            last = now
+            let now = await Self.touching(pid) { WindowReader.frontState(pid: pid) }
+            if turn > 0, now?.isPassing != true, now?.id == last?.id, now?.frame == last?.frame { return nil }
+            last = now.map { ($0.id, $0.frame) }
         }
+        guard let known = lastRead(pid: pid, client: client) else { return nil }
+        return await Self.inBackground { WindowReader.screenWindows().contains { $0.id == known } } ? known : nil
     }
 
     private func record(_ label: String, _ subject: Subject, _ client: String) {
@@ -609,11 +619,11 @@ extension AIGuideService {
         // 许可只管眼前这一下：用掉了、或做了别的动作，都作废。
         if usedApproval || !opensMenu { approvals = [:] }
         GuideSession.shared.hideRing()
-        var note: String?
+        var note: String?, window: Int?
         do {
             try stillGoing(client, generation)
             GuideSession.shared.begin(client: client, app: subject.app)
-            await waitForWindow(subject)
+            window = await waitForWindow(subject, client)
             // 点了链接、按了回车：等网页加载完再读。
             note = try await waitForPage(subject, leaving: leaving, client, generation)
             try stillGoing(client, generation)
@@ -622,7 +632,7 @@ extension AIGuideService {
         }
         guard let app = NSRunningApplication(processIdentifier: subject.pid), !app.isTerminated else { return .text("\(outcome). \(subject.app) is no longer running.") }
         func readText() async -> String {
-            await read(app, bundleID: subject.bundleID, LookArguments([:]), client: client, afterAction: true).content.first?["text"] as? String ?? ""
+            await read(app, bundleID: subject.bundleID, LookArguments(window.map { ["window": $0] } ?? [:]), client: client, afterAction: true).content.first?["text"] as? String ?? ""
         }
         var text = await readText()
         if text.hasPrefix(GuideText.nothingChanged) {
