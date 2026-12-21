@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 /// AI 正在操作的这一段（docs/ai-guide/ACTIONS.md §3）：屏幕上方的状态条、Esc / 「停止」、用户动没动鼠标键盘、动手前圈一下。
@@ -54,7 +55,11 @@ final class GuideSession {
 
     // MARK: - 用户在不在动
 
-    var userIsQuiet: Bool { Date().timeIntervalSince(lastUserInput) >= Self.quietTime }
+    var userIsQuiet: Bool {
+        // 光标在密码框里时系统不把按键给监听看：改问系统离上一次按键多久。
+        if IsSecureEventInputEnabled(), CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < Self.quietTime { return false }
+        return Date().timeIntervalSince(lastUserInput) >= Self.quietTime
+    }
 
     /// 等用户停手；一直在动就返回 false。
     func waitUntilQuiet(timeout: TimeInterval = 10) async -> Bool {

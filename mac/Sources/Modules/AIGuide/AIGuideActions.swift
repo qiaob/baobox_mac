@@ -69,7 +69,7 @@ extension AIGuideService {
         try await permit(subject, client, generation)
         let element = try await liveElement(subject)
         let label = element.name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickUnnamed")
-        try await check(GuideActionPolicy.click(name: element.name, role: element.role, secure: element.secure), label, subject, client, generation)
+        try await check(GuideActionPolicy.click(name: element.name, role: element.role), label, subject, client, generation)
         let rect = try await approach(subject, client, generation)
         let handle = try self.handle(subject), inWeb = subject.item?.inWeb == true, pid = subject.pid
         let point = CGPoint(x: rect.midX, y: rect.midY)

@@ -32,7 +32,10 @@ click, type, press keys, scroll and open apps for you.
 - It circles the target before each action, and a bar at the top of the screen shows that it is working
 - **esc** or **Stop** ends it at once; it has to ask you again afterwards
 - It waits while you are using the mouse or keyboard
-- It never touches password fields, password managers, the privacy and password pages of System Settings, or terminals
+- It can sign in to websites with your password manager, but never reads password fields or types passwords
+- **esc** has no effect while the cursor is in a password field; press **Stop** instead
+- Letting it operate a terminal means letting it run commands
+- It never touches the privacy and password pages of System Settings
 - Settings lists the recent actions
 
 ## Permissions

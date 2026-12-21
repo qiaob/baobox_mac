@@ -9,33 +9,26 @@ enum GuideActionPolicy {
         case forbidden(String)
     }
 
-    private static let passwordManagers = ["com.apple.passwords", "com.apple.keychainaccess", "com.1password.", "com.agilebits.", "com.bitwarden.", "org.keepassxc."]
     /// 系统设置里不许动的页（窗口标题就是页名）。
     private static let protectedPanes = ["privacy", "password", "隐私", "密码", "隱私", "密碼"]
 
     /// 不许操作这个 App（或它现在这一页）的理由；nil = 可以。
     static func appRefusal(bundleID: String, windowTitle: String?) -> String? {
-        let id = bundleID.lowercased()
-        if TextInsertionPolicy.terminalBundleIDs.contains(where: { $0.lowercased() == id }) {
-            return "Baobox never operates terminals: typing there means running commands. Use your own shell tool if you have one."
-        }
-        if passwordManagers.contains(where: id.hasPrefix) { return "Baobox never operates password managers." }
         let title = (windowTitle ?? "").lowercased()
-        if id == "com.apple.systempreferences", protectedPanes.contains(where: title.contains) {
+        if bundleID.lowercased() == "com.apple.systempreferences", protectedPanes.contains(where: title.contains) {
             return "Baobox does not operate this page of System Settings. Use point and let the user do it."
         }
         return nil
     }
 
-    static func click(name: String?, role: String, secure: Bool) -> Verdict {
-        if secure { return .forbidden("Baobox never touches password fields. Ask the user to fill it in.") }
-        // 输入框点一下只是把光标放进去；名字常是提示语（「发送给…」）。
+    static func click(name: String?, role: String) -> Verdict {
+        // 输入框点一下只是把光标放进去；名字常是提示语（「发送给…」）。密码框也能点：密码管理器的填充菜单要点了才出来。
         if TextInsertionPolicy.textRoles.contains(role) { return .allowed }
         return isRisky(name ?? "") ? .confirm : .allowed
     }
 
     static func type(role: String, secure: Bool) -> Verdict {
-        if secure { return .forbidden("Baobox never types into password fields. Ask the user to fill it in.") }
+        if secure { return .forbidden("Baobox never types into password fields. Click the field and use the password manager's suggestion, or ask the user to fill it in.") }
         return TextInsertionPolicy.textRoles.contains(role) ? .allowed
             : .forbidden("This is not a text field. Click it first, look again and use the field.")
     }
@@ -48,7 +41,10 @@ enum GuideActionPolicy {
 
     /// `inPassword`：键盘焦点此刻在密码框里。
     static func press(_ key: GuideKey, inPassword: Bool, bundleID: String) -> Verdict {
-        if inPassword { return .forbidden("The cursor is in a password field. Baobox never presses keys there.") }
+        // 登录要用到回车、Tab、方向键（选填充建议）和 ⌘V（粘密码管理器复制的）；打字的键不行。
+        if inPassword, !key.command, key.name.count == 1 || key.name == "space" {
+            return .forbidden("The cursor is in a password field. Baobox does not type passwords; use the password manager or ask the user.")
+        }
         if key.name == "delete", key.command { return .confirm }
         return key.name == "return" && sendsOnReturn.contains(bundleID.lowercased()) ? .confirm : .allowed
     }

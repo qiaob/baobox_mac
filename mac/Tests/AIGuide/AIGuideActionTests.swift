@@ -2,11 +2,10 @@ import XCTest
 
 final class AIGuideActionTests: XCTestCase {
     func testRefusedApps() {
-        for (id, title) in [("com.apple.Terminal", nil), ("io.appmakes.otty", nil), ("com.1password.1password", nil), ("com.apple.Passwords", nil),
-                            ("com.apple.systempreferences", "隐私与安全性"), ("com.apple.systempreferences", "Privacy & Security")] as [(String, String?)] {
+        for (id, title) in [("com.apple.systempreferences", "隐私与安全性"), ("com.apple.systempreferences", "Privacy & Security")] as [(String, String?)] {
             XCTAssertNotNil(GuideActionPolicy.appRefusal(bundleID: id, windowTitle: title), id)
         }
-        for (id, title) in [("com.brave.Browser", "Privacy policy"), ("com.apple.Notes", nil), ("com.microsoft.VSCode", nil),
+        for (id, title) in [("com.brave.Browser", "Privacy policy"), ("com.apple.Notes", nil), ("com.microsoft.VSCode", nil), ("com.apple.Terminal", nil), ("com.1password.1password", nil),
                             ("com.apple.systempreferences", "显示器")] as [(String, String?)] {
             XCTAssertNil(GuideActionPolicy.appRefusal(bundleID: id, windowTitle: title), id)
         }
@@ -14,18 +13,23 @@ final class AIGuideActionTests: XCTestCase {
 
     func testOnlyIrreversibleActionsAreConfirmed() {
         for name in ["Delete", "Send message", "删除", "发送", "确认付款", "移到废纸篓", "Buy now"] {
-            XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXButton", secure: false), .confirm, name)
+            XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXButton"), .confirm, name)
         }
         for name in ["Sender", "New Tab", "导出", "Postpone", "确定", "Allow", nil] {
-            XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXButton", secure: false), .allowed, name ?? "-")
+            XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXButton"), .allowed, name ?? "-")
         }
-        XCTAssertEqual(GuideActionPolicy.click(name: "发送给张三", role: "AXTextArea", secure: false), .allowed)
+        XCTAssertEqual(GuideActionPolicy.click(name: "发送给张三", role: "AXTextArea"), .allowed)
     }
 
-    func testPasswordFieldsAreOffLimits() throws {
-        guard case .forbidden = GuideActionPolicy.click(name: "x", role: "AXTextField", secure: true),
-              case .forbidden = GuideActionPolicy.type(role: "AXTextField", secure: true),
-              case .forbidden = GuideActionPolicy.press(try GuideKey(parsing: "a"), inPassword: true, bundleID: "a") else { return XCTFail("password") }
+    /// 能用密码管理器登录，但不能自己打密码。
+    func testPasswordFields() throws {
+        guard case .forbidden = GuideActionPolicy.type(role: "AXTextField", secure: true) else { return XCTFail("password") }
+        XCTAssertEqual(GuideActionPolicy.click(name: "密码", role: "AXTextField"), .allowed)
+        func press(_ keys: String) throws -> GuideActionPolicy.Verdict { GuideActionPolicy.press(try GuideKey(parsing: keys), inPassword: true, bundleID: "a") }
+        for keys in ["return", "tab", "down", "escape", "cmd+v", "cmd+a"] { XCTAssertEqual(try press(keys), .allowed, keys) }
+        for keys in ["a", "shift+a", "opt+a", "1", "space"] {
+            guard case .forbidden = try press(keys) else { return XCTFail(keys) }
+        }
         XCTAssertEqual(GuideActionPolicy.type(role: "AXTextField", secure: false), .allowed)
         guard case .forbidden = GuideActionPolicy.type(role: "AXButton", secure: false) else { return XCTFail("not a field") }
     }
