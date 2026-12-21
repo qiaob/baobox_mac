@@ -22,6 +22,26 @@ used only where you ask for it (downloading models and assets, cloud AI, Phone T
 > Baobox** for it to take effect. Both the onboarding window and the settings page offer a
 > one-click restart.
 
+### What the permissions are called in System Settings
+
+They are all under System Settings › Privacy & Security. Two of them have been renamed over the years. This manual uses the
+names on the left; Baobox itself shows the name your Mac uses:
+
+| In this manual | In System Settings |
+|---|---|
+| Accessibility | macOS 26 and earlier: Accessibility<br>macOS 27.0–27.2: Device Control and Data Access<br>macOS 27.3 and later: System & App Protection Override |
+| Screen Recording | macOS 14: Screen Recording<br>macOS 15 and later: Screen & System Audio Recording |
+
+**From macOS 27.3 you add Baobox to the Accessibility permission yourself**; there is no longer just a switch to turn on.
+The permission button in Baobox opens System Settings and shows the steps next to it:
+
+1. In System & App Protection Override, click + below the list and choose Baobox. If it isn't in the menu, pick it from the Applications folder.
+2. Click "Override System Protections" (or "Bypass System Protections"), not "Choose Apps", which only covers the apps you pick.
+3. Confirm the warnings one by one, click "Allow System & App Protection Override", then enter your password.
+
+If it's allowed but nothing changes, restart Baobox. The separate "Accessibility" entry in 27.3 is only for assistive tools
+such as screen readers; Baobox can't be added there. A permission granted before upgrading to 27.3 stays in effect.
+
 Not needed: **no network account, no background uploads, no usage analytics.** Each permission is requested only when
 you first use a feature that needs it.
 

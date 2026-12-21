@@ -235,7 +235,7 @@ final class RecordingController: NSObject {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = L("screenshot.record.mic.deniedTitle")
-            alert.informativeText = L("screenshot.record.mic.deniedMessage")
+            alert.informativeText = L("screenshot.record.mic.deniedMessage \(Permissions.privacyPath(L("dictation.permission.microphone")))")
             alert.addButton(withTitle: L("common.goEnable"))
             alert.addButton(withTitle: L("clipboard.paste.gotIt"))
             if alert.runModal() == .alertFirstButtonReturn,

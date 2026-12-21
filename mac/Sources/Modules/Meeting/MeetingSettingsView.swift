@@ -336,7 +336,7 @@ struct MeetingDeviceTestRow: View {
     }
 
     private var systemVerdict: String? {
-        if test.systemUnavailable { return L("meeting.selfTest.systemUnavailable") }
+        if test.systemUnavailable { return L("meeting.selfTest.systemUnavailable \(Permissions.screenRecordingName)") }
         guard finished else { return nil }
         return test.systemHeard ? L("meeting.selfTest.heard") : L("meeting.selfTest.systemSilent")
     }

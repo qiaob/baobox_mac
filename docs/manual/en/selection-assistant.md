@@ -147,7 +147,7 @@ Settings → Selection Assistant:
 |---|---|---|
 | Trigger | Pop up automatically when text is selected | On by default |
 | | After selecting text | Show the action bar (default) / Translate right away / Learn right away |
-| | Borrow the clipboard when Accessibility can't read the selection | On by default; see below |
+| | Borrow the clipboard when the selection can't be read directly | On by default; see below |
 | Actions | The action list | Switch, Move Up / Move Down, Edit, Delete; "New Action" |
 | Shortcuts | Hold ⌥ to pick actions by number | On by default |
 | | The shortcuts | Show Action Bar, Translate Selection, one per action, Region Text; all unbound by default |
@@ -191,7 +191,7 @@ password.
 
 - **Nothing pops up**: check Accessibility permission, then whether "Pop Up on Selection" is ticked in the menu. A selection you
   copied with ⌘C right away doesn't pop up, by design.
-- **Nothing pops up in a terminal**: make sure "Borrow the clipboard when Accessibility can't read the selection" is on, and
+- **Nothing pops up in a terminal**: make sure "Borrow the clipboard when the selection can't be read directly" is on, and
   select by dragging or double-clicking; a plain click doesn't count.
 - **No "Replace" button**: replacing needs a rewrite-type action and text in an editable field; otherwise use "Copy".
 - **"You selected about … characters"**: the local model handles a limited length at a time. Select a shorter part, or click

@@ -36,7 +36,7 @@ final class KeyboardNavController {
     func activate() {
         guard !active else { return }
         guard Permissions.hasAccessibility else {
-            Permissions.promptAccessibility()
+            Permissions.requestAccessibility(.passive)
             return
         }
         guard let app = NSWorkspace.shared.frontmostApplication else { return }
@@ -68,7 +68,7 @@ final class KeyboardNavController {
     func activateScroll() {
         if active { dismiss(); return }
         guard Permissions.hasAccessibility else {
-            Permissions.promptAccessibility()
+            Permissions.requestAccessibility(.passive)
             return
         }
         guard let app = NSWorkspace.shared.frontmostApplication else { return }

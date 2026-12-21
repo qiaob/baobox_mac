@@ -78,7 +78,7 @@ struct OnboardingView: View {
             VStack(spacing: 10) {
                 permissionRow(
                     icon: "display",
-                    title: L("permission.screenRecording"),
+                    title: Permissions.screenRecordingName,
                     detail: L("onboarding.screen.desc")
                 ) {
                     switch screenState {
@@ -100,14 +100,13 @@ struct OnboardingView: View {
                 }
                 permissionRow(
                     icon: "keyboard",
-                    title: L("permission.accessibility"),
+                    title: Permissions.accessibilityName,
                     detail: L("permission.accessibility.desc")
                 ) {
                     if hasAccess {
                         grantedBadge
                     } else {
-                        // 该弹窗自带「打开系统设置」按钮，不再额外拉起系统设置（两窗口会抢焦点）。
-                        Button("common.goEnable") { Permissions.promptAccessibility() }
+                        Button("common.goEnable") { Permissions.requestAccessibility(.button) }
                             .controlSize(.small)
                     }
                 }
@@ -117,8 +116,14 @@ struct OnboardingView: View {
             // 底部
             VStack(spacing: 10) {
                 Button("onboarding.openSettings") {
-                    Permissions.openSystemSettings(
-                        pane: screenState == .effective ? .accessibility : .screenRecording)
+                    if screenState != .effective {
+                        Permissions.openSystemSettings(pane: .screenRecording)
+                    } else if !hasAccess, Permissions.accessibilityEra == .protectionOverride {
+                        // 27.3 起光打开系统设置不够：要自己点「+」添加，得带上步骤小窗。
+                        Permissions.requestAccessibility(.button)
+                    } else {
+                        Permissions.openSystemSettings(pane: .accessibility)
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -146,6 +151,9 @@ struct OnboardingView: View {
             for: NSApplication.didBecomeActiveNotification)) { _ in
             hasAccess = Permissions.hasAccessibility
             screenState = Permissions.screenRecordingState
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Permissions.accessibilityGranted)) { _ in
+            hasAccess = Permissions.hasAccessibility
         }
     }
 

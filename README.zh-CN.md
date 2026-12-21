@@ -267,7 +267,7 @@ macOS 14+   ·   Swift 5.9   ·   零第三方 Swift 依赖   ·   默认数据�
 
 在 [Releases](https://github.com/qiaob/baobox_mac/releases) 下载最新的 `.zip`，
 解压后把 `Baobox.app` 拖进「应用程序」。首次打开若被 Gatekeeper 拦下，
-在「系统设置 → 隐私与安全性」里点「仍要打开」。
+在「系统设置 → 隐私与安全」里点「仍要打开」。
 
 Windows 和 Linux 版在各自的仓库发版：[baobox_windows](https://github.com/qiaob/baobox_windows/releases)、
 [baobox_linux](https://github.com/qiaob/baobox_linux/releases)。这里的 0.0.9 是最后一个同时带这两个版本的 Release。
@@ -288,6 +288,9 @@ Windows 和 Linux 版在各自的仓库发版：[baobox_windows](https://github.
 
 > ⚠️ 系统限制：屏幕录制权限在系统设置里勾选后**必须重启 Baobox** 才生效。
 > 引导窗与设置页都提供了一键重启。
+
+「辅助功能」在 macOS 27 上改了名，27.3 起要自己添加，见
+[权限在系统设置里叫什么](docs/manual/privacy-and-data.md#权限在系统设置里叫什么)。
 
 跳过也没关系，之后在「设置 → 通用 → 权限」随时补齐。麦克风、语音识别权限只在真正用到时才请求：
 录屏、字幕与同传、会议记录或听写；读日历只在会议设置里打开日历时才请求。

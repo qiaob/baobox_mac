@@ -51,18 +51,17 @@ enum PasteService {
         }
         guard hasAccessibility else {
             if fromLauncher { log.notice("paste: no accessibility permission, copied only (explaining in an alert)") }
-            // 不能只调 promptAccessibility()：AX 系统授权弹窗每次启动只出现一次，
+            // 不能只弹系统授权窗：AX 系统授权弹窗每次启动只出现一次，
             // 之后再调用毫无反应 —— 用户按 ⏎ 后面板关闭、没有粘贴、没有任何提示，
             // 观感就是"卡死了"。改为自己弹说明框，把降级行为讲清楚并给授权入口。
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = L("clipboard.paste.noAXTitle")
-            alert.informativeText = L("clipboard.paste.noAXMessage")
+            alert.informativeText = L("clipboard.paste.noAXMessage \(Permissions.accessibilityName)")
             alert.addButton(withTitle: L("clipboard.paste.goEnableAX"))
             alert.addButton(withTitle: L("clipboard.paste.gotIt"))
             if alert.runModal() == .alertFirstButtonReturn {
-                Permissions.promptAccessibility() // 首次会弹系统窗并把 App 登记进列表
-                Permissions.openSystemSettings(pane: .accessibility)
+                Permissions.requestAccessibility(.buttonOpeningSettings)
             }
             return
         }

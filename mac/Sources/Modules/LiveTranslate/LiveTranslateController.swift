@@ -568,7 +568,7 @@ final class LiveTranslateController: ObservableObject {
         // 新引擎本身不一定要这项授权，但回退到旧引擎时要；统一先问，免得运行中途弹窗。
         guard await Self.ensureSpeechPermission() else {
             presentAlert(title: L("livetranslate.alert.speechDeniedTitle"),
-                         message: L("livetranslate.alert.speechDeniedMessage"),
+                         message: L("livetranslate.alert.speechDeniedMessage \(Permissions.privacyPath(L("dictation.permission.speech")))"),
                          settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")
             return
         }
@@ -577,7 +577,7 @@ final class LiveTranslateController: ObservableObject {
         if source.usesMicrophone {
             guard await Self.ensureMicrophonePermission() else {
                 presentAlert(title: L("livetranslate.alert.micDeniedTitle"),
-                             message: L("livetranslate.alert.micDeniedMessage"),
+                             message: L("livetranslate.alert.micDeniedMessage \(Permissions.privacyPath(L("dictation.permission.microphone")))"),
                              settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
                 return
             }
@@ -585,8 +585,8 @@ final class LiveTranslateController: ObservableObject {
         if source.usesSystemAudio {
             guard Permissions.hasScreenRecording else {
                 Permissions.requestScreenRecording()
-                presentAlert(title: L("livetranslate.alert.screenTitle"),
-                             message: L("livetranslate.alert.screenMessage"),
+                presentAlert(title: L("livetranslate.alert.screenTitle \(Permissions.screenRecordingName)"),
+                             message: L("livetranslate.alert.screenMessage \(Permissions.privacyPath(Permissions.screenRecordingName))"),
                              settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
                 return
             }

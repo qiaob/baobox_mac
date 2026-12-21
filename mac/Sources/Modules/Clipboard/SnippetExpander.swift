@@ -55,6 +55,7 @@ final class SnippetExpander {
     private var buffer = ""
     /// 正在展开：自己合成的退格与 ⌘V 会再次流经本 tap，不能递归处理。
     private var isExpanding = false
+    private var accessibilityObserver: NSObjectProtocol?
 
     private init() {}
 
@@ -64,6 +65,13 @@ final class SnippetExpander {
         self.store = store
         self.monitor = monitor
         refresh()
+        // 启动时还没授权的话监听装不上，授权到手再装。
+        if accessibilityObserver == nil {
+            accessibilityObserver = NotificationCenter.default.addObserver(
+                forName: Permissions.accessibilityGranted, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { SnippetExpander.shared.refresh() }
+            }
+        }
     }
 
     /// 设置变更后按开关重新决定启停。

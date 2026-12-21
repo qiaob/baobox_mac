@@ -36,7 +36,7 @@ struct DictationSettingsView: View {
                 .font(.callout)
                 // id 与 DictationTool.hotkeys() 一致。
                 ModuleHotkeyRows(ids: [DictationTool.holdHotkeyID, DictationTool.toggleHotkeyID, DictationTool.longHotkeyID])
-                Text("dictation.settings.hotkeyHelp")
+                Text("dictation.settings.hotkeyHelp \(Permissions.accessibilityName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -163,13 +163,13 @@ struct DictationSettingsView: View {
             }
 
             Section("dictation.settings.permissionsSection") {
-                DictationPermissionRow(title: "dictation.permission.microphone", granted: microphoneGranted,
+                DictationPermissionRow(title: Text("dictation.permission.microphone"), granted: microphoneGranted,
                                        pane: "Privacy_Microphone")
-                DictationPermissionRow(title: "dictation.permission.speech", granted: speechGranted,
+                DictationPermissionRow(title: Text("dictation.permission.speech"), granted: speechGranted,
                                        pane: "Privacy_SpeechRecognition")
-                DictationPermissionRow(title: "dictation.permission.accessibility", granted: Permissions.hasAccessibility,
+                DictationPermissionRow(title: Text(verbatim: Permissions.accessibilityName), granted: Permissions.hasAccessibility,
                                        pane: nil)
-                Text("dictation.settings.permissionsHelp")
+                Text("dictation.settings.permissionsHelp \(Permissions.accessibilityName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -222,14 +222,14 @@ struct DictationSettingsView: View {
 
 /// 一项权限：已授权 / 未授权 + 去设置。首次使用时才会弹系统授权，这里不预先申请（需求 §8）。
 private struct DictationPermissionRow: View {
-    let title: LocalizedStringKey
+    let title: Text
     let granted: Bool
     /// 系统设置「隐私与安全性」里的锚点；nil = 辅助功能（走 Permissions 的引导）。
     let pane: String?
 
     var body: some View {
         HStack {
-            Text(title)
+            title
             Spacer()
             if granted {
                 Text("dictation.permission.granted")
@@ -243,8 +243,7 @@ private struct DictationPermissionRow: View {
                             NSWorkspace.shared.open(url)
                         }
                     } else {
-                        Permissions.promptAccessibility()
-                        Permissions.openSystemSettings(pane: .accessibility)
+                        Permissions.requestAccessibility(.buttonOpeningSettings)
                     }
                 }
             }

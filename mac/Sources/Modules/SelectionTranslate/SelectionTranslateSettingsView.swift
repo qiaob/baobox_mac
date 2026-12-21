@@ -349,7 +349,7 @@ struct SelectionTranslateSettingsView: View {
     private var permissionSection: some View {
         Section {
             HStack {
-                Text("selectiontranslate.settings.accessibility")
+                Text(verbatim: Permissions.accessibilityName)
                 Spacer()
                 if Permissions.hasAccessibility {
                     Text("selectiontranslate.settings.accessibilityGranted")
@@ -358,12 +358,12 @@ struct SelectionTranslateSettingsView: View {
                     Text("selectiontranslate.settings.accessibilityMissing")
                         .foregroundStyle(.orange)
                     Button("selectiontranslate.settings.grant") {
-                        Permissions.promptAccessibility()
+                        Permissions.requestAccessibility(.button)
                     }
                 }
             }
             HStack {
-                Text("selectiontranslate.settings.screenRecording")
+                Text(verbatim: Permissions.screenRecordingName)
                 Spacer()
                 if Permissions.hasScreenRecording {
                     Text("selectiontranslate.settings.accessibilityGranted")
@@ -376,7 +376,7 @@ struct SelectionTranslateSettingsView: View {
                     }
                 }
             }
-            Text("selectiontranslate.settings.screenRecordingHelp")
+            Text("selectiontranslate.settings.screenRecordingHelp \(Permissions.screenRecordingName)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } header: {

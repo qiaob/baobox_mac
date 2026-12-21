@@ -49,8 +49,8 @@ struct WindowManagerSettingsView: View {
             Section("settings.general.permissionSection") {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("permission.accessibility")
-                        Text("windowmanager.settings.axDesc")
+                        Text(verbatim: Permissions.accessibilityName)
+                        Text("windowmanager.settings.axDesc \(Permissions.accessibilityName)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -61,8 +61,7 @@ struct WindowManagerSettingsView: View {
                             .font(.callout)
                     } else {
                         Button("common.goEnable") {
-                            Permissions.promptAccessibility()
-                            Permissions.openSystemSettings(pane: .accessibility)
+                            Permissions.requestAccessibility(.buttonOpeningSettings)
                         }
                     }
                 }

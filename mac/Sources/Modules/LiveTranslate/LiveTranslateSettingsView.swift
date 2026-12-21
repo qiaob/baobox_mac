@@ -44,7 +44,7 @@ struct LiveTranslateSettingsSections: View {
                 }
             }
             .onChange(of: source) { _, _ in controller.restartIfRunning() }
-            Text("livetranslate.settings.sourceHelp")
+            Text("livetranslate.settings.sourceHelp \(Permissions.screenRecordingName)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

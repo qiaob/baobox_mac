@@ -76,6 +76,7 @@ Onboarding asks for two permissions:
 - **Accessibility** — needed for clipboard paste-back, window management, keyboard
   clicking, and keyword expansion. Without it those features degrade gracefully (the
   clipboard copies instead of pasting, for instance) — nothing errors out or crashes.
+  macOS 27 renamed it, and from 27.3 you add Baobox yourself; see [what the permissions are called](privacy-and-data.md#what-the-permissions-are-called-in-system-settings).
 
 Skipping is fine; grant them later under Settings → General → Permissions.
 

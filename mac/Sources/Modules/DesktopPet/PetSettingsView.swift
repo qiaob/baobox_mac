@@ -49,7 +49,7 @@ struct PetSettingsView: View {
                             PetController.shared.applyActivity()
                         }
                 }
-                Text("pet.settings.activityHint")
+                Text("pet.settings.activityHint \(Permissions.screenRecordingName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("pet.settings.entrance", isOn: $entrance)
