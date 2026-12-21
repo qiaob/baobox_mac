@@ -84,7 +84,7 @@ final class GuideOverlay: ObservableObject {
         latestRequest += 1
         latestClient = marker.client
         let request = latestRequest
-        let sight = await Self.look(at: marker)
+        let sight = await Self.look(marker.source, pid: marker.pid, windowID: marker.windowID)
         guard request == latestRequest else { return .replaced }
         switch sight {
         case .gone: return .targetGone
@@ -203,7 +203,7 @@ final class GuideOverlay: ObservableObject {
         guard !session.probing else { return }
         session.probing = true
         Task { @MainActor [weak self] in
-            let sight = await Self.look(at: session.marker)
+            let sight = await Self.look(session.marker.source, pid: session.marker.pid, windowID: session.marker.windowID)
             session.probing = false
             guard let self, self.session === session else { return }
             self.apply(sight, to: session)
@@ -244,7 +244,7 @@ final class GuideOverlay: ObservableObject {
 
     // MARK: - 目标此刻在哪（后台）
 
-    private enum Sight {
+    enum Sight {
         /// 看得见；矩形是 CG 全局坐标。
         case visible(CGRect)
         /// 被别的窗口挡着。
@@ -257,9 +257,8 @@ final class GuideOverlay: ObservableObject {
         case gone
     }
 
-    private static func look(at marker: Marker) async -> Sight {
+    static func look(_ source: Source, pid: pid_t, windowID: Int) async -> Sight {
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let source = marker.source, pid = marker.pid, windowID = marker.windowID
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: sight(source, pid: pid, windowID: windowID, frontmost: frontmost))
@@ -316,7 +315,7 @@ final class GuideOverlay: ObservableObject {
 // MARK: - 描边窗
 
 /// 只比目标大一圈的透明窗，鼠标穿透。
-private final class GuideRingWindow: NSPanel {
+final class GuideRingWindow: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // 要盖得住展开的菜单（.popUpMenu）。

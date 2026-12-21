@@ -1,16 +1,26 @@
 import AppKit
 import ApplicationServices
 
-/// 三个工具的实现（docs/ai-guide/DESIGN.md §2、§4）。主线程上调度，读窗口、截图在后台。
-/// 只看、只指：这里和它用到的代码都不合成鼠标 / 键盘事件，也不调用会触发动作的 AX 接口。
+/// 看和指的实现（docs/ai-guide/DESIGN.md §2、§4）。主线程上调度，读窗口、截图在后台。
+/// 替用户动手的在 `AIGuideActions.swift`；这个文件里不合成鼠标 / 键盘事件。
 @MainActor
 final class AIGuideService: ObservableObject {
     static let shared = AIGuideService()
 
     /// 哪个 AI 能看哪个 App；设置页显示。
     @Published private(set) var grants: GuideGrants
+    /// 哪个 AI 能操作哪个 App。
+    @Published private(set) var actionGrants: GuideGrants
+    /// 最近的操作，新的在前；只在内存里。
+    @Published var actionLog: [LogEntry] = []
+    /// 答晚了的「允许这一次」→ 到什么时候为止。
+    var approvals: [String: Date] = [:]
+    /// 一次只做一个动作。
+    var isActing = false
+    /// 用户每叫停一次加一：进行中的动作发现变了就不再往下做。
+    private(set) var actionGeneration = 0
 
-    private struct Snapshot {
+    struct Snapshot {
         let id: Int
         let pid: pid_t
         let bundleID: String
@@ -26,9 +36,12 @@ final class AIGuideService: ObservableObject {
     private var nextSnapshot = Int.random(in: 1...899)
 
     private init() {
-        let saved = UserDefaults.standard.data(forKey: AIGuideEnv.grantsKey)
-            .flatMap { try? JSONDecoder().decode([GuideGrants.Entry].self, from: $0) } ?? []
-        grants = GuideGrants(saved: saved)
+        func saved(_ key: String) -> GuideGrants {
+            GuideGrants(saved: UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([GuideGrants.Entry].self, from: $0) } ?? [])
+        }
+        grants = saved(AIGuideEnv.grantsKey)
+        actionGrants = saved(AIGuideEnv.actionGrantsKey)
+        GuideSession.shared.onStop = { [weak self] client in self?.stopActions(client: client) }
     }
 
     /// 关掉功能：撤标记、撤授权弹窗、丢掉读过的内容。
@@ -36,15 +49,16 @@ final class AIGuideService: ObservableObject {
         GuideOverlay.shared.clear()
         GuideConsentPanel.shared.cancelAll()
         grants.dropTemporary(all: true)
+        dropActions()
         snapshots = []
     }
 
     /// 功能还开着、这个客户端没被断开。等了一阵的请求在交出内容之前都要再问一次。
-    private func isActive(_ client: String) -> Bool {
+    func isActive(_ client: String) -> Bool {
         UserDefaults.standard.bool(forKey: AIGuideEnv.enabledKey) && AIGuideTokens.shared.has(client)
     }
 
-    private static let inactive = MCPToolResult.error("The user turned this off or disconnected you. Stop using these tools.")
+    static let inactive = MCPToolResult.error("The user turned this off or disconnected you. Stop using these tools.")
 
     func call(_ name: String, _ arguments: [String: Any], client: String) async -> MCPToolResult {
         guard isActive(client) else { return Self.inactive }
@@ -58,6 +72,7 @@ final class AIGuideService: ObservableObject {
             } catch {
                 return .error("invalid arguments")
             }
+        case "click", "type", "press", "scroll", "open_app": return await act(name, arguments, client: client)
         case "clear":
             GuideOverlay.shared.clear()
             return .text("cleared")
@@ -67,6 +82,40 @@ final class AIGuideService: ObservableObject {
     }
 
     // MARK: - 授权
+
+    func removeActionGrant(id: String) {
+        actionGrants.remove(id: id)
+        saveGrants()
+    }
+
+    /// 能看：允许过看，或者允许过操作（操作包含看）。
+    func mayLook(_ client: String, _ bundleID: String) -> Bool {
+        switch grants.decision(client: client, bundleID: bundleID) {
+        case .allowed: return true
+        case .denied: return false
+        case .ask: return actionGrants.decision(client: client, bundleID: bundleID) == .allowed
+        }
+    }
+
+    func recordActionAnswer(_ answer: GuideGrants.Answer, client: String, bundleID: String, appName: String) {
+        actionGrants.record(answer, client: client, bundleID: bundleID, appName: appName)
+        saveGrants()
+    }
+
+    /// 用户按了 Esc / 「停止」：手上的动作作废，这个客户端再要操作得重新问。
+    private func stopActions(client: String) {
+        actionGeneration += 1
+        approvals = [:]
+        actionGrants.dropTemporary(client: client)
+    }
+
+    /// 关掉「允许操作」：全停。
+    func dropActions() {
+        actionGeneration += 1
+        approvals = [:]
+        actionGrants.dropTemporary(all: true)
+        GuideSession.shared.end()
+    }
 
     func removeGrant(id: String) {
         grants.remove(id: id)
@@ -79,6 +128,9 @@ final class AIGuideService: ObservableObject {
         GuideConsentPanel.shared.cancel(client: client)
         GuideOverlay.shared.clear(client: client)
         grants.removeAll(client: client)
+        actionGrants.removeAll(client: client)
+        actionGeneration += 1
+        GuideSession.shared.end()
         saveGrants()
     }
 
@@ -87,23 +139,25 @@ final class AIGuideService: ObservableObject {
         var current = grants
         current.dropTemporary()
         if current != grants { grants = current }
+        current = actionGrants
+        current.dropTemporary()
+        if current != actionGrants { actionGrants = current }
     }
 
     private func saveGrants() {
         UserDefaults.standard.set(try? JSONEncoder().encode(grants.saved), forKey: AIGuideEnv.grantsKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(actionGrants.saved), forKey: AIGuideEnv.actionGrantsKey)
     }
 
     /// nil = 可以看；否则是给 AI 的回复。
     private func requestAccess(client: String, app: NSRunningApplication, bundleID: String) async -> MCPToolResult? {
         let name = Self.name(of: app)
-        switch grants.decision(client: client, bundleID: bundleID) {
-        case .allowed: return nil
-        case .denied:
+        if mayLook(client, bundleID) { return nil }
+        if grants.decision(client: client, bundleID: bundleID) == .denied {
             return .error("The user does not allow you to look at \(name). They can change this in Baobox settings, AI Guide. Do not ask again.")
-        case .ask: break
         }
-        let answer = await GuideConsentPanel.shared.ask(client: client, title: AIGuideClient.title(client), app: name, icon: app.icon,
-                                                        key: client + "\u{1F}" + bundleID, timeout: AIGuideEnv.maxWait) { [weak self] answer in
+        let answer = await GuideConsentPanel.shared.ask(.look(app: name), client: client, icon: app.icon,
+                                                        key: ["look", client, bundleID].joined(separator: "\u{1F}")) { [weak self] answer in
             // 等的那一头可能已经超时走了，答案照样记下。
             self?.grants.record(answer, client: client, bundleID: bundleID, appName: name)
             self?.saveGrants()
@@ -111,7 +165,7 @@ final class AIGuideService: ObservableObject {
         // 等的时候关了功能、断开了它：弹窗已经撤了，不是「还没回答」。
         guard isActive(client) else { return Self.inactive }
         switch answer {
-        case .hour, .always: return nil
+        case .hour, .always, .once: return nil
         case .never: return .error("The user declined to let you look at \(name). Do not ask again.")
         case nil:
             return .error("waiting_for_permission: the user has not answered yet. Tell them Baobox is asking whether you may look at \(name), then call look again.")
@@ -132,12 +186,16 @@ final class AIGuideService: ObservableObject {
         }
         let bundleID = app.bundleIdentifier ?? Self.name(of: app)
         // 程序坞只给 App 名（见 `scanDock`），不用问。
-        let isDock = bundleID == WindowReader.dockBundleID
-        if !isDock, let refusal = await requestAccess(client: client, app: app, bundleID: bundleID) { return refusal }
+        if bundleID != WindowReader.dockBundleID, let refusal = await requestAccess(client: client, app: app, bundleID: bundleID) { return refusal }
+        return await read(app, bundleID: bundleID, arguments, client: client)
+    }
 
+    /// 已经允许过了，读一遍（动手之后也用它带回新的清单）。
+    func read(_ app: NSRunningApplication, bundleID: String, _ arguments: LookArguments, client: String) async -> MCPToolResult {
+        let isDock = bundleID == WindowReader.dockBundleID
         let pid = app.processIdentifier
         let name = Self.name(of: app)
-        let result = await Self.inBackground { 
+        let result = await Self.inBackground {
             Result {
                 isDock ? try WindowReader.scanDock(pid: pid, query: arguments.query ?? "")
                     : try WindowReader.scan(pid: pid, windowID: arguments.window, query: arguments.query ?? "", screenshot: arguments.screenshot)
@@ -155,7 +213,7 @@ final class AIGuideService: ObservableObject {
         }
 
         // 读的这一两秒里，用户可能关了功能、断开了它或撤了授权。
-        func stillAllowed() -> Bool { isActive(client) && (isDock || grants.decision(client: client, bundleID: bundleID) == .allowed) }
+        func stillAllowed() -> Bool { isActive(client) && (isDock || mayLook(client, bundleID)) }
         guard stillAllowed() else { return Self.inactive }
 
         let id = nextSnapshot
@@ -205,7 +263,7 @@ final class AIGuideService: ObservableObject {
         }
         // 标题也算内容：没允许过的 App 只给名字。
         let allowed = seen.filter { pid in
-            apps[pid].map { grants.decision(client: client, bundleID: $0.bundleIdentifier ?? Self.name(of: $0)) == .allowed } ?? false
+            apps[pid].map { mayLook(client, $0.bundleIdentifier ?? Self.name(of: $0)) } ?? false
         }
         let titles = await Self.inBackground { Dictionary(uniqueKeysWithValues: allowed.map { ($0, WindowReader.titles(pid: $0)) }) }
         var lines = ["Apps with a window on the current desktop, front to back:"]
@@ -226,14 +284,17 @@ final class AIGuideService: ObservableObject {
     }
 
     /// 打开一个 App、或把它从别的桌面带过来的办法。
-    private static let dockHint = "To open an app or bring it here, look with app=com.apple.dock and point at its icon."
+    private static var dockHint: String {
+        actionsEnabled ? "To open an app or bring it here, call open_app."
+            : "To open an app or bring it here, look with app=com.apple.dock and point at its icon."
+    }
 
-    private static func name(of app: NSRunningApplication) -> String {
+    static func name(of app: NSRunningApplication) -> String {
         app.localizedName ?? app.bundleIdentifier ?? "\(app.processIdentifier)"
     }
 
     /// 按 bundle id、显示名、App 文件名找（系统是中文时「Notes」也要找得到「备忘录」）；都不完全相同再看包含。
-    private static func resolve(_ wanted: String) -> Result<NSRunningApplication, GuideArgumentError> {
+    static func resolve(_ wanted: String) -> Result<NSRunningApplication, GuideArgumentError> {
         let own = ProcessInfo.processInfo.processIdentifier
         let key = wanted.lowercased().replacingOccurrences(of: ".app", with: "", options: [.anchored, .backwards])
         let apps = NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != own && $0.activationPolicy != .prohibited }
@@ -246,7 +307,7 @@ final class AIGuideService: ObservableObject {
         let partial = apps.filter { app in app.activationPolicy == .regular && names(app).contains { $0.contains(key) } }
         if partial.count == 1 { return .success(partial[0]) }
         if partial.isEmpty {
-            return .failure(GuideArgumentError(message: "No running app matches \"\(GuideText.oneLine(wanted, limit: 60))\". Call look without app to see what is open; if it is not running, look with app=com.apple.dock and point at its icon, or ask the user to open it."))
+            return .failure(GuideArgumentError(message: "No running app matches \"\(GuideText.oneLine(wanted, limit: 60))\". Call look without app to see what is open; it may not be running. \(dockHint)"))
         }
         return .failure(GuideArgumentError(message: "Several apps match: " + partial.map { "\(name(of: $0)) (\($0.bundleIdentifier ?? "?"))" }.joined(separator: ", ")))
     }
@@ -272,6 +333,15 @@ final class AIGuideService: ObservableObject {
         }
     }
 
+    /// 编号对应的元素。
+    func item(_ id: GuideElementID) throws -> (Snapshot, WindowReader.Item) {
+        guard let found = snapshots.first(where: { $0.id == id.snapshot }) else {
+            throw GuideArgumentError(message: "\(id.text) belongs to a snapshot that is gone. Call look again and use the new ids.")
+        }
+        guard found.items.indices.contains(id.index - 1) else { throw GuideArgumentError(message: "There is no element \(id.text).") }
+        return (found, found.items[id.index - 1])
+    }
+
     // MARK: - point
 
     private func point(_ arguments: PointArguments, client: String) async -> MCPToolResult {
@@ -280,12 +350,12 @@ final class AIGuideService: ObservableObject {
         let source: GuideOverlay.Source
         switch arguments.target {
         case .element(let id):
-            guard let found = snapshots.first(where: { $0.id == id.snapshot }) else {
-                return .error("\(id.text) belongs to a snapshot that is gone. Call look again and use the new ids.")
+            let item: WindowReader.Item
+            do {
+                (snapshot, item) = try self.item(id)
+            } catch {
+                return .error((error as? GuideArgumentError)?.message ?? "invalid element")
             }
-            guard found.items.indices.contains(id.index - 1) else { return .error("There is no element \(id.text).") }
-            snapshot = found
-            let item = found.items[id.index - 1]
             source = .element(item.handle, place: item.element.place, clip: item.clip)
         case .area(let window, let rect):
             guard let found = snapshots.last(where: { $0.windowID == window }) else {
@@ -294,7 +364,7 @@ final class AIGuideService: ObservableObject {
             snapshot = found
             source = .area(rect)
         }
-        guard snapshot.bundleID == WindowReader.dockBundleID || grants.decision(client: client, bundleID: snapshot.bundleID) == .allowed else {
+        guard snapshot.bundleID == WindowReader.dockBundleID || mayLook(client, snapshot.bundleID) else {
             return .error("You may not look at \(snapshot.appName). Call look first to ask the user.")
         }
 
@@ -318,7 +388,7 @@ final class AIGuideService: ObservableObject {
         }
     }
 
-    private nonisolated static func inBackground<T>(_ work: @escaping () -> T) async -> T {
+    nonisolated static func inBackground<T>(_ work: @escaping () -> T) async -> T {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
         }

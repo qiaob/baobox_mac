@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// AI 指引（docs/ai-guide/DESIGN.md）：本地 MCP 服务，让任何支持 MCP 的 AI 看窗口、在屏幕上圈出该点哪里。不代替用户点。
+/// AI 指引（docs/ai-guide/DESIGN.md）：本地 MCP 服务，让任何支持 MCP 的 AI 看窗口、在屏幕上圈出该点哪里；另开「允许操作」后还能替用户点、打字（ACTIONS.md）。
 @MainActor
 final class AIGuideTool: ToolModule {
     let id = "aiguide"

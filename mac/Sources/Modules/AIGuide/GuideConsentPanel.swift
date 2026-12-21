@@ -9,24 +9,53 @@ final class GuideConsentPanel {
 
     typealias Answer = GuideGrants.Answer
 
+    enum Question {
+        case look(app: String)
+        case act(app: String)
+        /// 撤不回来的一个动作。
+        case confirm(app: String, action: String)
+
+        func title(client: String) -> String {
+            switch self {
+            case .look(let app): return L("aiguide.consent.title \(client) \(app)")
+            case .act(let app): return L("aiguide.consent.actTitle \(client) \(app)")
+            case .confirm(let app, let action): return L("aiguide.consent.confirmTitle \(client) \(app) \(action)")
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .look: return L("aiguide.consent.detail")
+            case .act: return L("aiguide.consent.actDetail")
+            case .confirm: return L("aiguide.consent.confirmDetail")
+            }
+        }
+
+        var answers: [(title: String, answer: Answer)] {
+            switch self {
+            case .look: return [(L("aiguide.consent.hour"), .hour), (L("aiguide.consent.always"), .always)]
+            case .act: return [(L("aiguide.consent.hour"), .hour)]
+            case .confirm: return [(L("aiguide.consent.once"), .once)]
+            }
+        }
+    }
+
     @MainActor
     private final class Request {
         let key: String
-        /// 客户端 id；`title` 是显示的名字。
+        /// 客户端 id。
         let client: String
-        let title: String
-        let app: String
+        let question: Question
         let icon: NSImage?
         let onAnswer: (Answer) -> Void
         var waiters: [UUID: CheckedContinuation<Answer?, Never>] = [:]
         /// 没人答的话到这时收起。
         var deadline = Date().addingTimeInterval(GuideConsentPanel.lifetime)
 
-        init(key: String, client: String, title: String, app: String, icon: NSImage?, onAnswer: @escaping (Answer) -> Void) {
+        init(key: String, client: String, question: Question, icon: NSImage?, onAnswer: @escaping (Answer) -> Void) {
             self.key = key
             self.client = client
-            self.title = title
-            self.app = app
+            self.question = question
             self.icon = icon
             self.onAnswer = onAnswer
         }
@@ -39,14 +68,14 @@ final class GuideConsentPanel {
     private init() {}
 
     /// nil = 到 `timeout` 还没答；弹窗留着，答案由 `onAnswer` 记下。
-    func ask(client: String, title: String, app: String, icon: NSImage?, key: String, timeout: TimeInterval,
+    func ask(_ question: Question, client: String, icon: NSImage?, key: String, timeout: TimeInterval = AIGuideEnv.maxWait,
              onAnswer: @escaping (Answer) -> Void) async -> Answer? {
         let request: Request
         if let waiting = queue.first(where: { $0.key == key }) {
             request = waiting
             request.deadline = Date().addingTimeInterval(Self.lifetime)
         } else {
-            request = Request(key: key, client: client, title: title, app: app, icon: icon, onAnswer: onAnswer)
+            request = Request(key: key, client: client, question: question, icon: icon, onAnswer: onAnswer)
             queue.append(request)
             if queue.count == 1 { present(request) }
         }
@@ -109,7 +138,7 @@ final class GuideConsentPanel {
 
     private func present(_ request: Request) {
         GuideOverlay.shared.clear()
-        let host = GuideHostingView(rootView: GuideConsentView(client: request.title, app: request.app, icon: request.icon) { [weak self] answer in
+        let host = GuideHostingView(rootView: GuideConsentView(question: request.question, client: AIGuideClient.title(request.client), icon: request.icon) { [weak self] answer in
             self?.finish(request, answer)
         })
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -134,8 +163,8 @@ final class GuideConsentPanel {
 }
 
 struct GuideConsentView: View {
+    let question: GuideConsentPanel.Question
     let client: String
-    let app: String
     let icon: NSImage?
     let answer: (GuideGrants.Answer) -> Void
 
@@ -144,16 +173,17 @@ struct GuideConsentView: View {
             HStack(alignment: .top, spacing: 12) {
                 if let icon { Image(nsImage: icon).resizable().frame(width: 40, height: 40) }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: L("aiguide.consent.title \(client) \(app)")).font(.system(size: 14, weight: .semibold))
-                    Text("aiguide.consent.detail").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(verbatim: question.title(client: client)).font(.system(size: 14, weight: .semibold))
+                    Text(verbatim: question.detail).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 Button("aiguide.consent.never") { answer(.never) }
                 Spacer()
-                Button("aiguide.consent.hour") { answer(.hour) }
-                Button("aiguide.consent.always") { answer(.always) }
+                ForEach(question.answers, id: \.answer) { choice in
+                    Button { answer(choice.answer) } label: { Text(verbatim: choice.title) }
+                }
             }
         }
         .padding(16)

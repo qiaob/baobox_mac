@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 
 /// 读一个 App 窗口里有哪些元素（docs/ai-guide/DESIGN.md §2 `look`）。**后台线程调用**：AX 调用会阻塞。
-/// 只读，不碰任何会触发动作的 AX 接口。
+/// 只读，不碰任何会触发动作的 AX 接口（动手的在 `GuideInput`）。
 enum WindowReader {
     static let maxElements = 300
     static let maxOffscreen = 80
@@ -30,6 +30,7 @@ enum WindowReader {
         let handle: AXUIElement
         /// 能看见它的范围，相对窗口左上角（滚动区会再裁一刀）；菜单里的不裁，为 nil。
         let clip: CGRect?
+        var inWeb = false
     }
 
     struct Scan {
@@ -173,8 +174,8 @@ enum WindowReader {
             deadline = Date().addingTimeInterval(query.isEmpty ? WindowReader.scanTime : WindowReader.queryScanTime)
         }
 
-        mutating func walk(_ root: AXUIElement, inMenu: Bool = false) {
-            _ = visit(root, depth: 0, clip: window, inMenu: inMenu, inWeb: false, insideControl: false)
+        mutating func walk(_ root: AXUIElement, inMenu: Bool = false, inWeb: Bool = false) {
+            _ = visit(root, depth: 0, clip: window, inMenu: inMenu, inWeb: inWeb, insideControl: false)
         }
 
         /// 返回子树里的文字，给没有名字的按钮当名字。
@@ -197,7 +198,7 @@ enum WindowReader {
             // 密码框里面一概不看：子元素里可能有明文。
             if node.secure {
                 hasSecureField = true
-                add(node, handle, name: node.name, value: nil, clip: clip, inMenu: inMenu, at: items.count)
+                add(node, handle, name: node.name, value: nil, clip: clip, inMenu: inMenu, inWeb: inWeb, at: items.count)
                 return []
             }
 
@@ -214,17 +215,18 @@ enum WindowReader {
             }
             if isText {
                 let text = node.name ?? node.value
-                if !insideControl, let text { add(node, handle, name: text, value: nil, clip: clip, inMenu: inMenu, at: slot) }
+                if !insideControl, let text { add(node, handle, name: text, value: nil, clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot) }
                 return text.map { [$0] } ?? []
             }
             if isControl {
                 let name = node.name ?? (texts.isEmpty ? nil : texts.joined(separator: " "))
-                add(node, handle, name: name, value: node.value, clip: clip, inMenu: inMenu, at: slot)
+                add(node, handle, name: name, value: node.value, clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot)
             }
             return node.name.map { [$0] } ?? texts
         }
 
-        private mutating func add(_ node: Node, _ handle: AXUIElement, name: String?, value: String?, clip: CGRect, inMenu: Bool, at slot: Int) {
+        private mutating func add(_ node: Node, _ handle: AXUIElement, name: String?, value: String?, clip: CGRect, inMenu: Bool, inWeb: Bool,
+                                  at slot: Int) {
             guard let frame = node.frame, frame.width > 1, frame.height > 1 else { return }
             if inMenu, node.role == "AXMenuItem", name == nil { return } // 分隔线
             found += 1
@@ -237,7 +239,7 @@ enum WindowReader {
             let place: GuideElement.Place = inMenu ? .openMenu : (visible ? .window : .offscreen)
             let element = GuideElement(role: node.role, name: name, value: node.secure ? nil : value, frameCG: frame, place: place,
                                        enabled: node.enabled, secure: node.secure)
-            items.insert(Item(element: element, handle: handle, clip: inMenu ? nil : clip.offsetBy(dx: -window.minX, dy: -window.minY)),
+            items.insert(Item(element: element, handle: handle, clip: inMenu ? nil : clip.offsetBy(dx: -window.minX, dy: -window.minY), inWeb: inWeb),
                          at: min(slot, items.count))
         }
     }
@@ -312,6 +314,46 @@ enum WindowReader {
         return paths
     }
 
+    // MARK: - 动手前后要看的
+
+    /// 这个元素此刻的样子（类型、名字、能不能用）。按 `look` 时同样的办法取名；没了返回 nil。
+    static func reread(_ item: Item) -> GuideElement? {
+        if item.element.place == .menuBar || item.element.place == .openMenu {
+            guard let node = Node(item.handle), let frame = node.frame else { return nil }
+            return GuideElement(role: node.role, name: node.name ?? item.element.name, value: nil, frameCG: frame, place: item.element.place, enabled: node.enabled)
+        }
+        var walker = Walker(window: CGRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000), query: "")
+        walker.walk(item.handle, inWeb: item.inWeb)
+        return walker.items.first { CFEqual($0.handle, item.handle) }?.element
+    }
+
+    static func window(of element: AXUIElement) -> AXUIElement? { self.element(copy(element, kAXWindowAttribute)) }
+
+    static func focusedTitle(pid: pid_t) -> String? {
+        element(copy(application(pid), kAXFocusedWindowAttribute)).flatMap { string(copy($0, kAXTitleAttribute)) }
+    }
+
+    static func focusIsSecure(pid: pid_t) -> Bool {
+        guard let focused = element(copy(application(pid), kAXFocusedUIElementAttribute)) else { return false }
+        return string(copy(focused, kAXSubroleAttribute)) == (kAXSecureTextFieldSubrole as String)
+    }
+
+    /// 等光标进到这个元素（或它里面、外面一层的输入框）。最多 0.6 秒。
+    static func waitForFocus(_ handle: AXUIElement, pid: pid_t) -> Bool {
+        let app = application(pid)
+        for _ in 0..<6 {
+            Thread.sleep(forTimeInterval: 0.1)
+            guard let focused = element(copy(app, kAXFocusedUIElementAttribute)) else { continue }
+            var current: AXUIElement? = focused
+            for _ in 0..<4 {
+                guard let node = current else { break }
+                if CFEqual(node, handle) { return true }
+                current = element(copy(node, kAXParentAttribute))
+            }
+        }
+        return false
+    }
+
     // MARK: - AX 读取
 
     private static let controlRoles: Set<String> = [
@@ -365,7 +407,7 @@ enum WindowReader {
         }
     }
 
-    private static func canPress(_ handle: AXUIElement) -> Bool {
+    static func canPress(_ handle: AXUIElement) -> Bool {
         var names: CFArray?
         guard AXUIElementCopyActionNames(handle, &names) == .success, let list = names as? [String] else { return false }
         return list.contains(kAXPressAction)

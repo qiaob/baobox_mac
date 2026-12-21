@@ -1,0 +1,159 @@
+import AppKit
+import SwiftUI
+
+/// AI 正在操作的这一段（docs/ai-guide/ACTIONS.md §3）：屏幕上方的状态条、Esc / 「停止」、用户动没动鼠标键盘、动手前圈一下。
+@MainActor
+final class GuideSession {
+    static let shared = GuideSession()
+
+    /// 停了多久没动作就收起状态条。
+    private static let lifetime: TimeInterval = 30
+    /// 用户停手这么久才算让出来。
+    private static let quietTime: TimeInterval = 1
+
+    /// 用户叫停；参数是客户端 id。
+    var onStop: (String) -> Void = { _ in }
+
+    private var client: String?
+    private var pill: NSPanel?
+    private var pillText = ""
+    private var ring: GuideRingWindow?
+    private var monitors: [Any] = []
+    private var lastUserInput = Date.distantPast
+    private var endWork: DispatchWorkItem?
+
+    private init() {}
+
+    /// 开始（或接着）一段。
+    func begin(client: String, app: String) {
+        if monitors.isEmpty { startMonitors() }
+        self.client = client
+        showPill(L("aiguide.session.acting \(AIGuideClient.title(client)) \(app)"))
+        endWork?.cancel()
+        let work = DispatchWorkItem { MainActor.assumeIsolated { GuideSession.shared.end() } }
+        endWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lifetime, execute: work)
+    }
+
+    func end() {
+        endWork?.cancel()
+        endWork = nil
+        client = nil
+        hideRing()
+        pill?.close()
+        pill = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+    }
+
+    private func stopByUser() {
+        guard let client else { return }
+        end()
+        onStop(client)
+    }
+
+    // MARK: - 用户在不在动
+
+    var userIsQuiet: Bool { Date().timeIntervalSince(lastUserInput) >= Self.quietTime }
+
+    /// 等用户停手；一直在动就返回 false。
+    func waitUntilQuiet(timeout: TimeInterval = 10) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !userIsQuiet {
+            guard Date() < deadline else { return false }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return true
+    }
+
+    private func startMonitors() {
+        // 监听开始之前的那一下也算：取各类输入里最近的一次。
+        let idle = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
+            .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
+        lastUserInput = Date().addingTimeInterval(-idle)
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { event in
+            MainActor.assumeIsolated { GuideSession.shared.handle(event) }
+        }) { monitors.append(monitor) }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { event in
+            MainActor.assumeIsolated { GuideSession.shared.handle(event) }
+            return event
+        }) { monitors.append(monitor) }
+    }
+
+    private func handle(_ event: NSEvent) {
+        // Baobox 自己发的（点击、滚动、粘贴）不是用户。
+        if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) { return }
+        lastUserInput = Date()
+        if event.type == .keyDown, event.keyCode == 53 { stopByUser() }
+    }
+
+    // MARK: - 圈
+
+    func showRing(around rectCG: CGRect) {
+        let target = Geometry.appKitRect(fromCG: rectCG)
+        let ring = self.ring ?? GuideRingWindow()
+        self.ring = ring
+        ring.show(around: target)
+        movePill(awayFrom: target)
+    }
+
+    func hideRing() {
+        ring?.close()
+        ring = nil
+    }
+
+    // MARK: - 状态条
+
+    private func showPill(_ text: String) {
+        guard pill == nil || pillText != text else { return }
+        pillText = text
+        pill?.close()
+        let host = GuideHostingView(rootView: GuideSessionPill(text: text) { GuideSession.shared.stopByUser() })
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .screenSaver
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = host
+        pill = panel
+        panel.setFrame(NSRect(origin: .zero, size: host.fittingSize), display: false)
+        place(panel, on: NSScreen.main, bottom: false)
+        panel.orderFrontRegardless()
+    }
+
+    private func place(_ panel: NSPanel, on screen: NSScreen?, bottom: Bool) {
+        guard let area = screen?.visibleFrame else { return }
+        let size = panel.frame.size
+        panel.setFrameOrigin(NSPoint(x: (area.midX - size.width / 2).rounded(), y: bottom ? area.minY + 12 : area.maxY - size.height - 12))
+    }
+
+    /// 跟到目标那块屏幕上；要是正好盖住目标，换到下边。
+    private func movePill(awayFrom target: NSRect) {
+        guard let pill else { return }
+        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: target.midX, y: target.midY)) } ?? NSScreen.main
+        place(pill, on: screen, bottom: false)
+        if pill.frame.intersects(target.insetBy(dx: -12, dy: -12)) { place(pill, on: screen, bottom: true) }
+    }
+}
+
+private struct GuideSessionPill: View {
+    let text: String
+    let stop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color(nsColor: GuideColors.accent)).frame(width: 8, height: 8)
+            Text(verbatim: text).font(.system(size: 13, weight: .medium))
+            Button(action: stop) { Text("aiguide.session.stop") }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Capsule().fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
+        .fixedSize()
+    }
+}

@@ -26,6 +26,24 @@ struct AIGuideSettingsView: View {
                 }
             }
 
+            Section {
+                Toggle("aiguide.settings.actions", isOn: Binding(get: { AIGuideService.actionsEnabled }, set: { service.setActionsEnabled($0) }))
+                    .disabled(!server.isRunning)
+                caption("aiguide.settings.actionsHelp")
+                if !service.actionLog.isEmpty {
+                    DisclosureGroup("aiguide.settings.log") {
+                        ForEach(service.actionLog) { entry in
+                            LabeledContent {
+                                Text(entry.at, style: .time).foregroundStyle(.secondary)
+                            } label: {
+                                Text(verbatim: entry.text)
+                                Text(verbatim: "\(AIGuideClient.title(entry.client)) · \(entry.app)")
+                            }
+                        }
+                    }
+                }
+            }
+
             Section("aiguide.settings.clients") {
                 ForEach(MCPClientRegistration.Client.allCases.filter { clients[$0] != nil }) { client in
                     LabeledContent {
@@ -51,27 +69,9 @@ struct AIGuideSettingsView: View {
             }
 
             Section("aiguide.settings.apps") {
-                if service.grants.saved.isEmpty, service.grants.temporary.isEmpty { caption("aiguide.settings.appsEmpty") }
-                ForEach(service.grants.temporary) { grant in
-                    LabeledContent {
-                        Text(verbatim: L("aiguide.settings.allowedUntil \(grant.until.formatted(date: .omitted, time: .shortened))"))
-                            .foregroundStyle(.secondary)
-                        Button("aiguide.settings.remove") { service.removeGrant(id: grant.id) }
-                    } label: {
-                        Text(verbatim: grant.entry.appName)
-                        Text(verbatim: AIGuideClient.title(grant.entry.client))
-                    }
-                }
-                ForEach(service.grants.saved) { entry in
-                    LabeledContent {
-                        Text(entry.allowed ? "aiguide.settings.allowed" : "aiguide.settings.denied")
-                            .foregroundStyle(entry.allowed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
-                        Button("aiguide.settings.remove") { service.removeGrant(id: entry.id) }
-                    } label: {
-                        Text(verbatim: entry.appName)
-                        Text(verbatim: AIGuideClient.title(entry.client))
-                    }
-                }
+                if [service.grants, service.actionGrants].allSatisfy({ $0.saved.isEmpty && $0.temporary.isEmpty }) { caption("aiguide.settings.appsEmpty") }
+                grantRows(service.actionGrants, acting: true) { service.removeActionGrant(id: $0) }
+                grantRows(service.grants, acting: false) { service.removeGrant(id: $0) }
             }
 
             Section("settings.general.permissionSection") {
@@ -95,6 +95,27 @@ struct AIGuideSettingsView: View {
 
     private func caption(_ key: LocalizedStringKey) -> some View {
         Text(key).font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func grantRows(_ grants: GuideGrants, acting: Bool, remove: @escaping (String) -> Void) -> some View {
+        ForEach(grants.temporary) { grant in
+            let until = grant.until.formatted(date: .omitted, time: .shortened)
+            grantRow(grant.entry, acting ? L("aiguide.settings.actUntil \(until)") : L("aiguide.settings.allowedUntil \(until)"), remove: remove)
+        }
+        ForEach(grants.saved) { entry in
+            grantRow(entry, entry.allowed ? L("aiguide.settings.allowed") : (acting ? L("aiguide.settings.actDenied") : L("aiguide.settings.denied")), remove: remove)
+        }
+    }
+
+    private func grantRow(_ entry: GuideGrants.Entry, _ state: String, remove: @escaping (String) -> Void) -> some View {
+        LabeledContent {
+            Text(verbatim: state).foregroundStyle(entry.allowed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+            Button("aiguide.settings.remove") { remove(entry.id) }
+        } label: {
+            Text(verbatim: entry.appName)
+            Text(verbatim: AIGuideClient.title(entry.client))
+        }
     }
 
     private func permissionRow(_ title: String, _ help: LocalizedStringKey, granted: Bool, request: @escaping () -> Void) -> some View {

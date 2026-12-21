@@ -3,7 +3,8 @@ import Foundation
 /// 哪个 AI 能看哪个 App（docs/ai-guide/DESIGN.md §4）。
 /// 「允许一小时」只在内存里，到点或 Baobox 退出就没了；「一直允许」和「不允许」落盘，设置里能删。
 struct GuideGrants: Equatable {
-    enum Answer: String, Codable { case hour, always, never }
+    /// `once` = 只放行眼前这一下，不记。
+    enum Answer: String, Codable { case hour, always, never, once }
     enum Decision: Equatable { case allowed, denied, ask }
 
     struct Entry: Codable, Equatable, Identifiable {
@@ -45,6 +46,7 @@ struct GuideGrants: Equatable {
         case .hour:
             temporary.append(Temporary(entry: Entry(client: client, bundleID: bundleID, appName: appName, allowed: true),
                                        until: now.addingTimeInterval(Self.temporaryLifetime)))
+        case .once: break
         case .always, .never:
             saved.append(Entry(client: client, bundleID: bundleID, appName: appName, allowed: answer == .always))
         }
@@ -60,6 +62,9 @@ struct GuideGrants: Equatable {
         saved.removeAll { $0.client == client }
         temporary.removeAll { $0.entry.client == client }
     }
+
+    /// 收回一个客户端的临时授权。
+    mutating func dropTemporary(client: String) { temporary.removeAll { $0.entry.client == client } }
 
     /// 去掉到点的；`all` = 关掉功能时全清。
     mutating func dropTemporary(all: Bool = false, now: Date = Date()) {
