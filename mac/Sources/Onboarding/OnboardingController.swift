@@ -152,6 +152,9 @@ struct OnboardingView: View {
             hasAccess = Permissions.hasAccessibility
             screenState = Permissions.screenRecordingState
         }
+        .onReceive(NotificationCenter.default.publisher(for: Permissions.accessibilityGranted)) { _ in
+            hasAccess = Permissions.hasAccessibility
+        }
     }
 
     private var grantedBadge: some View {

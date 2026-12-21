@@ -35,7 +35,7 @@ names on the left; Baobox itself shows the name your Mac uses:
 **From macOS 27.3 you add Baobox to the Accessibility permission yourself**; there is no longer just a switch to turn on.
 The permission button in Baobox opens System Settings and shows the steps next to it:
 
-1. In System & App Protection Override, click + below the list and choose Baobox.
+1. In System & App Protection Override, click + below the list and choose Baobox. If it isn't in the menu, pick it from the Applications folder.
 2. Click "Override System Protections" (or "Bypass System Protections"), not "Choose Apps", which only covers the apps you pick.
 3. Confirm the warnings one by one, click "Allow System & App Protection Override", then enter your password.
 

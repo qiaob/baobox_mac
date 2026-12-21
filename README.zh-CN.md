@@ -267,7 +267,7 @@ macOS 14+   ·   Swift 5.9   ·   零第三方 Swift 依赖   ·   默认数据�
 
 在 [Releases](https://github.com/qiaob/baobox_mac/releases) 下载最新的 `.zip`，
 解压后把 `Baobox.app` 拖进「应用程序」。首次打开若被 Gatekeeper 拦下，
-在「系统设置 → 隐私与安全性」里点「仍要打开」。
+在「系统设置 → 隐私与安全」里点「仍要打开」。
 
 Windows 和 Linux 版在各自的仓库发版：[baobox_windows](https://github.com/qiaob/baobox_windows/releases)、
 [baobox_linux](https://github.com/qiaob/baobox_linux/releases)。这里的 0.0.9 是最后一个同时带这两个版本的 Release。

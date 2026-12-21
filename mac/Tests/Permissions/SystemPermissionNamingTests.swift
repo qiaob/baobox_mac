@@ -20,6 +20,8 @@ final class SystemPermissionNamingTests: XCTestCase {
     private func plan(_ source: AccessibilityRequestSource, _ era: AccessibilityPermissionEra,
                       promptedBefore: Bool) -> [Bool] {
         let plan = AccessibilityRequestPlan(source: source, era: era, promptedBefore: promptedBefore)
+        // 27.2 及以前每次都请求；27.3 起每次启动只请求一次。
+        XCTAssertEqual(plan.promptsSystem, era != .protectionOverride || !promptedBefore)
         return [plan.opensSettings, plan.showsGuide]
     }
 

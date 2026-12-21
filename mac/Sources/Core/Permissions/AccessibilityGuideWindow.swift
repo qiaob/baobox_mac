@@ -24,6 +24,8 @@ final class AccessibilityGuideWindow: NSObject, NSWindowDelegate {
         panel.title = L("permission.guide.windowTitle")
         panel.level = .floating
         panel.hidesOnDeactivate = false
+        // 打开系统设置常常会切到另一个桌面（或从全屏 App 切出去），小窗要跟着走。
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.setContentSize(hosting.view.fittingSize)

@@ -97,6 +97,8 @@ final class SelectionTranslateController {
     /// 临时快捷键 id 前缀（docs/selection-translate/ASSISTANT.md §2.3）。
     private static let transientPrefix = "selectiontranslate.transient."
 
+    private var accessibilityObserver: NSObjectProtocol?
+
     func activate() {
         panel.onHide = { [weak self] in
             self?.synthesizer.stopSpeaking(at: .immediate)
@@ -105,9 +107,16 @@ final class SelectionTranslateController {
         }
         EnglishDictionary.shared.loadIfNeeded()
         refreshEventTap()
+        // 启动时还没授权的话监听没装上，授权到手再装。
+        accessibilityObserver = NotificationCenter.default.addObserver(
+            forName: Permissions.accessibilityGranted, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshEventTap() }
+        }
     }
 
     func stopAll() {
+        if let accessibilityObserver { NotificationCenter.default.removeObserver(accessibilityObserver) }
+        accessibilityObserver = nil
         removeEventTap()
         picker.cancel()
         panel.hide()

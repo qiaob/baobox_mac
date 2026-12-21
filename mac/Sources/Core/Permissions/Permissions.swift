@@ -73,7 +73,9 @@ enum Permissions {
     static func restartApp() {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+            // 新的没拉起来就别退，否则「重启」变成「退出」。
+            guard error == nil else { return }
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
@@ -90,12 +92,33 @@ enum Permissions {
     @MainActor
     static func requestAccessibility(_ source: AccessibilityRequestSource) {
         let plan = AccessibilityRequestPlan(source: source, era: accessibilityEra, promptedBefore: didPromptAccessibility)
-        promptAccessibility()
+        if plan.promptsSystem { promptAccessibility() }
+        watchForAccessibilityGrant()
         if plan.opensSettings { openSystemSettings(pane: .accessibility) }
         if plan.showsGuide { AccessibilityGuideWindow.shared.show() }
     }
 
     @MainActor private static var didPromptAccessibility = false
+
+    /// 请求之后授权到手了（主线程发）。只在启动时装事件监听的功能（划词自动弹出、关键字展开）据此补装，不用重启；
+    /// 引导窗与设置页据此刷新 —— 步骤小窗不激活 App，等不到 didBecomeActive。
+    static let accessibilityGranted = Notification.Name("com.baobox.app.accessibilityGranted")
+
+    @MainActor private static var grantWatch: Timer?
+
+    /// 请求之后每秒看一次，拿到就发 `accessibilityGranted`；10 分钟没等到就不看了（下次请求再开始）。
+    @MainActor
+    private static func watchForAccessibilityGrant() {
+        grantWatch?.invalidate()
+        guard !hasAccessibility else { return }
+        let deadline = Date().addingTimeInterval(600)
+        grantWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
+            let granted = hasAccessibility
+            guard granted || Date() > deadline else { return }
+            timer.invalidate()
+            if granted { NotificationCenter.default.post(name: accessibilityGranted, object: nil) }
+        }
+    }
 
     /// 触发系统授权弹窗，并把本 App 登记成「请求过」（27.3 起「+」的菜单里才列得出它）。
     ///

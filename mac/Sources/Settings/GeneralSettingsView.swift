@@ -73,6 +73,9 @@ struct GeneralSettingsView: View {
             screenState = Permissions.screenRecordingState
             launchAtLogin = SMAppService.mainApp.status == .enabled
         }
+        .onReceive(NotificationCenter.default.publisher(for: Permissions.accessibilityGranted)) { _ in
+            hasAccess = Permissions.hasAccessibility
+        }
         .alert("settings.general.operationFailed", isPresented: alertPresented) {
             Button("common.ok") { errorMessage = nil }
         } message: {

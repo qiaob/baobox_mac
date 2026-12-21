@@ -92,11 +92,12 @@ final class WindowManagerTool: ToolModule {
 
     // MARK: - 动作执行
 
-    /// 前置权限检查：未授权则引导（每次启动仅提示一次）并返回 false。
+    /// 前置权限检查：未授权则引导（系统弹窗每次启动仅一次）并返回 false。
     /// 未授权时连按快捷键会反复走到这里，无节流会变成弹窗轰炸。
     private func ensureAccessibility() -> Bool {
         guard AXIsProcessTrusted() else {
-            if !didPromptAccessibility {
+            // 27.3 起出的是步骤小窗，只有一个、不会越弹越多，每次都给；否则关掉之后再按快捷键就像坏了。
+            if !didPromptAccessibility || Permissions.accessibilityEra == .protectionOverride {
                 didPromptAccessibility = true
                 Permissions.requestAccessibility(.passive)
             }

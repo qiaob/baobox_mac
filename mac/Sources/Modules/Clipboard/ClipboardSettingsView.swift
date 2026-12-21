@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -15,6 +16,7 @@ struct ClipboardSettingsView: View {
     /// 逐格式开关。数量不固定又要 ForEach，没法一个格式一个 @AppStorage，
     /// 所以本地存一份镜像，写的时候同步回 UserDefaults。
     @State private var toolStates: [String: Bool] = TextToolSettings.currentStates()
+    @State private var hasAccess = Permissions.hasAccessibility
     @AppStorage(SnippetExpander.enabledKey) private var snippetExpandEnabled = false
     @AppStorage(SnippetExpander.prefixKey) private var snippetPrefix = ";"
     @AppStorage(SnippetExpander.restoreClipboardKey) private var snippetRestoreClipboard = true
@@ -154,11 +156,16 @@ struct ClipboardSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 14)
-                    if !Permissions.hasAccessibility {
-                        Text("clipboard.settings.snippetNeedsAX \(Permissions.privacyPath(Permissions.accessibilityName))")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .padding(.leading, 14)
+                    if !hasAccess {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("clipboard.settings.snippetNeedsAX \(Permissions.privacyPath(Permissions.accessibilityName))")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button("common.goEnable") { Permissions.requestAccessibility(.button) }
+                                .controlSize(.small)
+                        }
+                        .padding(.leading, 14)
                     }
                 }
                 Text("clipboard.settings.snippetHelp")
@@ -222,6 +229,10 @@ struct ClipboardSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .merge(with: NotificationCenter.default.publisher(for: Permissions.accessibilityGranted))) { _ in
+            hasAccess = Permissions.hasAccessibility
+        }
         .onChange(of: retentionDays) { _, _ in
             store.pruneExpired()
         }

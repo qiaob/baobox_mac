@@ -585,7 +585,7 @@ final class LiveTranslateController: ObservableObject {
         if source.usesSystemAudio {
             guard Permissions.hasScreenRecording else {
                 Permissions.requestScreenRecording()
-                presentAlert(title: L("livetranslate.alert.screenTitle"),
+                presentAlert(title: L("livetranslate.alert.screenTitle \(Permissions.screenRecordingName)"),
                              message: L("livetranslate.alert.screenMessage \(Permissions.privacyPath(Permissions.screenRecordingName))"),
                              settingsURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
                 return

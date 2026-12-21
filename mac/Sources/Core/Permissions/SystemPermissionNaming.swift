@@ -31,17 +31,21 @@ enum AccessibilityRequestSource {
     case buttonOpeningSettings
 }
 
-/// 一次授权请求要做的事（系统弹窗总是会请求一次，不在这里）。
+/// 一次授权请求要做的事。
 struct AccessibilityRequestPlan: Equatable {
+    /// 调系统的授权请求（弹窗；27.3 起主要是登记「请求过」，每次启动一次就够）。
+    var promptsSystem: Bool
     var opensSettings: Bool
     var showsGuide: Bool
 
     init(source: AccessibilityRequestSource, era: AccessibilityPermissionEra, promptedBefore: Bool) {
         if era == .protectionOverride {
+            promptsSystem = !promptedBefore
             opensSettings = source != .passive
             showsGuide = true
             return
         }
+        promptsSystem = true
         showsGuide = false
         switch source {
         case .passive: opensSettings = false
