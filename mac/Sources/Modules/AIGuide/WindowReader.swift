@@ -246,7 +246,9 @@ enum WindowReader {
             }
             if isText {
                 let text = node.name ?? node.value
-                if !insideControl, let text { add(node, handle, name: text, value: nil, clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot) }
+                // 名字和内容可能是两回事：计算器的显示屏名字叫「编辑字段」，数字在内容里。
+                let value = node.value == text ? nil : node.value
+                if !insideControl, let text { add(node, handle, name: text, value: value, clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot) }
                 return text.map { [$0] } ?? []
             }
             if isControl {

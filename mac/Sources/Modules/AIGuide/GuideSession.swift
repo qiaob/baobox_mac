@@ -11,6 +11,8 @@ final class GuideSession {
     private static let lifetime: TimeInterval = 30
     /// 用户停手这么久才算让出来。
     private static let quietTime: TimeInterval = 1
+    /// 修饰键的状态这么久没变，就当没人按着。
+    private static let heldTime: TimeInterval = 10
 
     /// 用户叫停；参数是客户端 id。
     var onStop: (String) -> Void = { _ in }
@@ -61,7 +63,9 @@ final class GuideSession {
     // MARK: - 用户在不在动
 
     var userIsQuiet: Bool {
-        guard NSEvent.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+        // 别的工具合成的快捷键会让系统一直以为 ⌘ 按着：标记很久没变过，就不是真的按着。
+        if !NSEvent.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged) < Self.heldTime { return false }
         // 光标在密码框里时系统不把按键给监听看：改问系统离上一次按键多久。
         if IsSecureEventInputEnabled(), CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < Self.quietTime { return false }
         return Date().timeIntervalSince(lastUserInput) >= Self.quietTime

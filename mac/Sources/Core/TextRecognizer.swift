@@ -102,7 +102,56 @@ enum TextRecognizer {
             let box = observation.boundingBox
             return Piece(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
         }
-        .sorted { abs($0.box.midY - $1.box.midY) > min($0.box.height, $1.box.height) / 2 ? $0.box.midY < $1.box.midY : $0.box.minX < $1.box.minX }
+        .sorted(by: readingOrder)
+    }
+
+    /// 切成几块分别认，再和整张的合起来：整张认时，零散的单个数字会漏、会认错（2048 棋盘上 8 成了 3，2026-12-21 实测）；
+    /// 跨块的长句在块里是断的，用整张认出来的。
+    static func pieces(_ image: CGImage, languages: [String], columns: Int, rows: Int) -> [Piece] {
+        let whole = pieces(image, languages: languages)
+        guard columns * rows > 1 else { return whole }
+        var kept: [Piece] = []
+        func add(_ piece: Piece) {
+            let isKnown = kept.contains { other in
+                let shared = other.box.intersection(piece.box)
+                return !shared.isNull && shared.width * shared.height > 0.3 * min(other.box.width * other.box.height, piece.box.width * piece.box.height)
+            }
+            if !isKnown { kept.append(piece) }
+        }
+        let size = CGSize(width: image.width, height: image.height)
+        for tile in tiles(columns: columns, rows: rows) {
+            let part = CGRect(x: tile.minX * size.width, y: tile.minY * size.height, width: tile.width * size.width, height: tile.height * size.height).integral
+            guard let crop = image.cropping(to: part) else { continue }
+            for piece in pieces(crop, languages: languages) where !isCut(piece.box, tile: tile) {
+                add(Piece(text: piece.text, box: CGRect(x: tile.minX + piece.box.minX * tile.width, y: tile.minY + piece.box.minY * tile.height,
+                                                        width: piece.box.width * tile.width, height: piece.box.height * tile.height)))
+            }
+        }
+        whole.forEach(add)
+        return kept.sorted(by: readingOrder)
+    }
+
+    /// 归一化的分块，相邻的互相多带一截，落在缝上的字至少在一块里是完整的。
+    private static func tiles(columns: Int, rows: Int) -> [CGRect] {
+        let width = 1 / CGFloat(columns), height = 1 / CGFloat(rows)
+        return (0..<rows).flatMap { row in
+            (0..<columns).map { column in
+                CGRect(x: CGFloat(column) * width, y: CGFloat(row) * height, width: width, height: height)
+                    .insetBy(dx: -width * 0.1, dy: -height * 0.1)
+                    .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+        }
+    }
+
+    /// 贴着块的边（不是整张图的边）：多半是被切断的。
+    private static func isCut(_ box: CGRect, tile: CGRect) -> Bool {
+        let edge = 0.01
+        return (box.minX < edge && tile.minX > 0) || (box.maxX > 1 - edge && tile.maxX < 0.999)
+            || (box.minY < edge && tile.minY > 0) || (box.maxY > 1 - edge && tile.maxY < 0.999)
+    }
+
+    private static func readingOrder(_ a: Piece, _ b: Piece) -> Bool {
+        abs(a.box.midY - b.box.midY) > min(a.box.height, b.box.height) / 2 ? a.box.midY < b.box.midY : a.box.minX < b.box.minX
     }
 
     // MARK: - 版面还原

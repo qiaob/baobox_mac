@@ -251,22 +251,24 @@ final class AIGuideService: ObservableObject {
             text.notes.append("The Dock is on a different screen than the mouse pointer. Tell the user to look there.")
         }
         var image: Data?
-        var picture: [String] = []
+        var picture: [String]?
         if arguments.screenshot || arguments.readPicture, !isDock {
-            let wanted = arguments.screenshot ? "screenshot" : "picture text"
+            let wanted = arguments.screenshot ? (arguments.readPicture ? "screenshot or picture text" : "screenshot") : "picture text"
             if scan.screenshot == .passwordField {
                 text.notes.append("No \(wanted): the window has a password field.")
             } else if scan.screenshot == .unsure {
                 text.notes.append("No \(wanted): Baobox could not make sure that the window has no password field.")
-            } else if !arguments.screenshot, let found = await Self.pictureText(scan) {
-                picture = found
-            } else if arguments.screenshot, let shot = await Self.screenshot(scan) {
-                image = shot.data
-                let factor = shot.pointsPerPixel
-                text.notes.append(factor == 1 ? "The screenshot is 1 pixel per point, so its pixel positions are the coordinates point expects."
-                    : "The screenshot is scaled down: multiply its pixel positions by \(String(format: "%.3f", factor)) to get points.")
-                if shot.origin != .zero {
-                    text.notes.append("It only shows the part of the window that is on screen: then add \(Int(shot.origin.x)) to x and \(Int(shot.origin.y)) to y.")
+            } else if let shot = await GuideCapture.capture(windows: scan.pictureWindows, frame: scan.window.frame) {
+                let origin = CGPoint(x: shot.frame.minX - scan.window.frame.minX, y: shot.frame.minY - scan.window.frame.minY)
+                if arguments.readPicture { picture = await Self.pictureText(shot, origin: origin) }
+                if arguments.screenshot, let encoded = await Self.screenshot(shot) {
+                    image = encoded.data
+                    let factor = encoded.pointsPerPixel
+                    text.notes.append(factor == 1 ? "The screenshot is 1 pixel per point, so its pixel positions are the coordinates point expects."
+                        : "The screenshot is scaled down: multiply its pixel positions by \(String(format: "%.3f", factor)) to get points.")
+                    if origin != .zero {
+                        text.notes.append("It only shows the part of the window that is on screen: then add \(Int(origin.x)) to x and \(Int(origin.y)) to y.")
+                    }
                 }
             } else {
                 text.notes.append("No \(wanted): Baobox could not capture the window (it may lack the \(Permissions.screenRecordingName) permission).")
@@ -277,7 +279,7 @@ final class AIGuideService: ObservableObject {
             return Self.inactive
         }
         var body = GuideText.list(text)
-        if arguments.readPicture, !arguments.screenshot {
+        if let picture {
             body += "\nText recognized in the picture of the window (not clickable by id):\n" + (picture.isEmpty ? "none" : picture.joined(separator: "\n"))
         }
         let reply = MCPToolResult.text(body)
@@ -307,11 +309,12 @@ final class AIGuideService: ObservableObject {
     }
 
     /// 在本机认窗口画面上的字，每行一段：文字 + 相对窗口左上角的位置。图不出这台电脑。
-    private static func pictureText(_ scan: WindowReader.Scan) async -> [String]? {
-        guard let shot = await GuideCapture.capture(windows: scan.pictureWindows, frame: scan.window.frame) else { return nil }
-        let size = shot.frame.size, left = shot.frame.minX - scan.window.frame.minX, top = shot.frame.minY - scan.window.frame.minY
+    private static func pictureText(_ shot: GuideCapture.Shot, origin: CGPoint) async -> [String] {
+        let size = shot.frame.size, left = origin.x, top = origin.y
         return await inBackground {
-            TextRecognizer.pieces(shot.image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages).prefix(200).map { piece in
+            TextRecognizer.pieces(shot.image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages,
+                                  columns: max(1, min(4, Int((size.width / 500).rounded()))), rows: max(1, min(4, Int((size.height / 320).rounded()))))
+            .prefix(200).map { piece in
                 "\"\(GuideText.oneLine(piece.text, limit: GuideText.maxValueLength))\" at \(Int(piece.box.minX * size.width + left)),\(Int(piece.box.minY * size.height + top)) "
                     + "\(Int(piece.box.width * size.width))x\(Int(piece.box.height * size.height))"
             }
@@ -378,12 +381,10 @@ final class AIGuideService: ObservableObject {
     }
 
     /// 截窗口，缩到一点一像素，JPEG。
-    private static func screenshot(_ scan: WindowReader.Scan) async -> (data: Data, pointsPerPixel: CGFloat, origin: CGPoint)? {
-        guard let shot = await GuideCapture.capture(windows: scan.pictureWindows, frame: scan.window.frame) else { return nil }
+    private static func screenshot(_ shot: GuideCapture.Shot) async -> (data: Data, pointsPerPixel: CGFloat)? {
         let image = shot.image
-        let origin = CGPoint(x: shot.frame.minX - scan.window.frame.minX, y: shot.frame.minY - scan.window.frame.minY)
         let target = GuideGeometry.imageSize(window: shot.frame.size)
-        return await inBackground { () -> (data: Data, pointsPerPixel: CGFloat, origin: CGPoint)? in
+        return await inBackground { () -> (data: Data, pointsPerPixel: CGFloat)? in
             guard let context = CGContext(data: nil, width: Int(target.size.width), height: Int(target.size.height), bitsPerComponent: 8,
                                           bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -395,7 +396,7 @@ final class AIGuideService: ObservableObject {
             guard let scaled = context.makeImage(),
                   let data = NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.75])
             else { return nil }
-            return (data, target.pointsPerPixel, origin)
+            return (data, target.pointsPerPixel)
         }
     }
 

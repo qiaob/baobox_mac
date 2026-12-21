@@ -160,7 +160,13 @@ extension AIGuideService {
         try ready(subject, client, generation)
         try await enterText(arguments, subject, client, generation)
         if arguments.enter {
-            try ready(subject, client, generation)
+            do { try ready(subject, client, generation) } catch let stop as Stop {
+                // 字已经进去了，得说清楚：再打一遍就成了两份。
+                record(L("aiguide.log.type \(arguments.text.count)"), subject, client)
+                approvals = [:]
+                let reason = stop.message.replacingOccurrences(of: ", so nothing was done. Try again in a moment", with: "")
+                throw Self.stop("The text was entered, but return was not pressed. Do not type it again: look, then press return. Reason: \(reason)")
+            }
             let pid = subject.pid, key = try GuideKey(parsing: "return")
             await Self.touching(pid) { GuideInput.press(key, pid: pid) }
         }
@@ -332,11 +338,21 @@ extension AIGuideService {
         guard case .success(let app) = opened else { throw Self.stop("\(name) could not be opened.") }
         let pid = app.processIdentifier
         subject = Subject(pid: pid, bundleID: bundleID, app: name, windowID: nil, item: nil, icon: nil)
-        // 等它的窗口出来（切桌面、冷启动都要时间）。
-        for _ in 0..<25 {
+        // 等它到前台、窗口出来（切桌面、冷启动都要时间）。有的 App 第一次叫不到前台，过一秒再叫一次。
+        var isFront = false, hasWindow = false
+        for turn in 0..<25 {
             try? await Task.sleep(nanoseconds: 200_000_000)
             guard actionGeneration == generation else { break }
-            if await Self.inBackground({ WindowReader.screenWindows().contains { $0.pid == pid && $0.layer == 0 && $0.frame.width >= 100 } }) { break }
+            isFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            hasWindow = await Self.inBackground { WindowReader.screenWindows().contains { $0.pid == pid && $0.layer == 0 && $0.frame.width >= 100 } }
+            if isFront, hasWindow { break }
+            if turn == 5, !isFront, GuideSession.shared.userIsQuiet {
+                _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            }
+        }
+        if !hasWindow, actionGeneration == generation {
+            record(L("aiguide.log.open"), subject, client)
+            return .text("opened. \(name) has no window on this desktop yet" + (isFront ? ". Press cmd+n to make one, or look again in a moment." : " and is not in front. Call open_app once more."))
         }
         return await finish("opened", L("aiguide.log.open"), subject, client, generation)
     }

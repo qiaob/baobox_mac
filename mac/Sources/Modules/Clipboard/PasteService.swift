@@ -202,7 +202,8 @@ enum PasteService {
         let down = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: true)
         down?.flags = .maskCommand
         let up = CGEvent(keyboardEventSource: source, virtualKey: vKey, keyDown: false)
-        up?.flags = .maskCommand
+        // 抬起时不带 ⌘：带着的话系统会一直以为 ⌘ 还按着（2026-12-21 实测），直到用户真的碰一下修饰键。
+        up?.flags = []
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
     }
