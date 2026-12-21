@@ -90,7 +90,7 @@ final class GuideOverlay: ObservableObject {
         case .gone: return .targetGone
         case .scrolledOff: return .offscreen
         case .windowHidden: return .notVisible
-        case .visible, .covered: break
+        case .visible, .covered, .dockHidden: break
         }
         finish(.replaced)
         let session = Session(marker: marker)
@@ -187,7 +187,10 @@ final class GuideOverlay: ObservableObject {
 
     private func mouseDown(at point: NSPoint) {
         guard let target = session?.targetAK, GuideGeometry.isHit(point, target: target) else { return }
-        finish(.clicked, delay: 0.5)
+        // 点程序坞常常要切到别的桌面，动画走完窗口才算在。
+        var delay = 0.5
+        if case .element(_, .dock, _)? = session?.marker.source { delay = 1.5 }
+        finish(.clicked, delay: delay)
     }
 
     private func tick() {
@@ -219,6 +222,10 @@ final class GuideOverlay: ObservableObject {
             session.targetAK = nil
             session.ring.orderOut(nil)
             session.bubble.show(hint: L("aiguide.bubble.switchTo \(session.marker.appName)"), near: Geometry.appKitRect(fromCG: frameCG))
+        case .dockHidden(let edgeCG):
+            session.targetAK = nil
+            session.ring.orderOut(nil)
+            session.bubble.show(hint: L("aiguide.bubble.showDock"), near: Geometry.appKitRect(fromCG: edgeCG))
         case .scrolledOff:
             session.targetAK = nil
             session.ring.orderOut(nil)
@@ -243,6 +250,8 @@ final class GuideOverlay: ObservableObject {
         /// 被别的窗口挡着。
         case covered(CGRect)
         case scrolledOff
+        /// 程序坞自动隐藏了；矩形是它会冒出来的那条屏幕边上。
+        case dockHidden(CGRect)
         /// 窗口不在当前桌面上。
         case windowHidden
         case gone
@@ -274,6 +283,11 @@ final class GuideOverlay: ObservableObject {
             switch place {
             case .menuBar:
                 return frontmost == pid ? .visible(live) : .covered(live)
+            case .dock:
+                // 程序坞在所有普通窗口上面，不用管遮挡；藏起来时图标在屏幕外面。
+                guard let screen = WindowReader.nearestScreen(to: live) else { return .gone }
+                if let part = GuideGeometry.visiblePart(live, in: screen) { return .visible(part) }
+                return .dockHidden(GuideGeometry.edgeRect(of: live, in: screen))
             case .openMenu:
                 // 菜单收起后，有的 App 还报着原来的位置：要真有一扇菜单窗口盖着那里才算。
                 // 只认弹出菜单那一层：程序坞常年有一扇盖满主屏的透明窗口（第 20 层）。

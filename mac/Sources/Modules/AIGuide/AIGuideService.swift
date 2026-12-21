@@ -131,24 +131,31 @@ final class AIGuideService: ObservableObject {
         case .failure(let error): return .error(error.message)
         }
         let bundleID = app.bundleIdentifier ?? Self.name(of: app)
-        if let refusal = await requestAccess(client: client, app: app, bundleID: bundleID) { return refusal }
+        // 程序坞只给 App 名（见 `scanDock`），不用问。
+        let isDock = bundleID == WindowReader.dockBundleID
+        if !isDock, let refusal = await requestAccess(client: client, app: app, bundleID: bundleID) { return refusal }
 
         let pid = app.processIdentifier
         let name = Self.name(of: app)
-        let result = await Self.inBackground { Result { try WindowReader.scan(pid: pid, windowID: arguments.window, query: arguments.query ?? "", screenshot: arguments.screenshot) } }
+        let result = await Self.inBackground { 
+            Result {
+                isDock ? try WindowReader.scanDock(pid: pid, query: arguments.query ?? "")
+                    : try WindowReader.scan(pid: pid, windowID: arguments.window, query: arguments.query ?? "", screenshot: arguments.screenshot)
+            }
+        }
         let scan: WindowReader.Scan
         switch result {
         case .success(let value): scan = value
         case .failure(WindowReader.Failure.noWindow):
             return .error(arguments.window == nil
-                ? "\(name) has no window on the current desktop. Ask the user to open it or bring it to the front, then look again."
+                ? "\(name) is running but has no window on the current desktop. \(Self.dockHint)"
                 : "Window \(arguments.window ?? 0) of \(name) is not on screen. Call look without window.")
         case .failure:
             return .error("\(name) does not expose its window to accessibility, so there is nothing to read.")
         }
 
         // 读的这一两秒里，用户可能关了功能、断开了它或撤了授权。
-        func stillAllowed() -> Bool { isActive(client) && grants.decision(client: client, bundleID: bundleID) == .allowed }
+        func stillAllowed() -> Bool { isActive(client) && (isDock || grants.decision(client: client, bundleID: bundleID) == .allowed) }
         guard stillAllowed() else { return Self.inactive }
 
         let id = nextSnapshot
@@ -162,8 +169,11 @@ final class AIGuideService: ObservableObject {
         text.otherWindows = scan.otherWindows
         text.query = arguments.query
 
+        if isDock, let pointer = CGEvent(source: nil)?.location, !scan.window.frame.contains(pointer) {
+            text.notes.append("The Dock is on a different screen than the mouse pointer. Tell the user to look there.")
+        }
         var image: Data?
-        if arguments.screenshot {
+        if arguments.screenshot, !isDock {
             if scan.screenshot == .passwordField {
                 text.notes.append("No screenshot: the window has a password field.")
             } else if scan.screenshot == .unsure {
@@ -208,8 +218,15 @@ final class AIGuideService: ObservableObject {
             lines.append(line)
         }
         if seen.isEmpty { lines.append("none") }
+        let elsewhere = apps.values.filter { $0.activationPolicy == .regular && $0.processIdentifier != own && !seen.contains($0.processIdentifier) }
+            .map { GuideText.oneLine(Self.name(of: $0), limit: 60) }.sorted()
+        if !elsewhere.isEmpty { lines.append("Running, but no window on this desktop: " + elsewhere.joined(separator: ", ")) }
+        lines.append(Self.dockHint)
         return .text(lines.joined(separator: "\n"))
     }
+
+    /// 打开一个 App、或把它从别的桌面带过来的办法。
+    private static let dockHint = "To open an app or bring it here, look with app=com.apple.dock and point at its icon."
 
     private static func name(of app: NSRunningApplication) -> String {
         app.localizedName ?? app.bundleIdentifier ?? "\(app.processIdentifier)"
@@ -229,7 +246,7 @@ final class AIGuideService: ObservableObject {
         let partial = apps.filter { app in app.activationPolicy == .regular && names(app).contains { $0.contains(key) } }
         if partial.count == 1 { return .success(partial[0]) }
         if partial.isEmpty {
-            return .failure(GuideArgumentError(message: "No running app matches \"\(GuideText.oneLine(wanted, limit: 60))\". Call look without app to see what is open; if it is not running, ask the user to open it."))
+            return .failure(GuideArgumentError(message: "No running app matches \"\(GuideText.oneLine(wanted, limit: 60))\". Call look without app to see what is open; if it is not running, look with app=com.apple.dock and point at its icon, or ask the user to open it."))
         }
         return .failure(GuideArgumentError(message: "Several apps match: " + partial.map { "\(name(of: $0)) (\($0.bundleIdentifier ?? "?"))" }.joined(separator: ", ")))
     }
@@ -277,7 +294,7 @@ final class AIGuideService: ObservableObject {
             snapshot = found
             source = .area(rect)
         }
-        guard grants.decision(client: client, bundleID: snapshot.bundleID) == .allowed else {
+        guard snapshot.bundleID == WindowReader.dockBundleID || grants.decision(client: client, bundleID: snapshot.bundleID) == .allowed else {
             return .error("You may not look at \(snapshot.appName). Call look first to ask the user.")
         }
 

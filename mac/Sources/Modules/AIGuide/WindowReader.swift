@@ -242,6 +242,41 @@ enum WindowReader {
         }
     }
 
+    // MARK: - 程序坞
+
+    static let dockBundleID = "com.apple.dock"
+
+    /// 程序坞里的图标，用来指「打开哪个 App」。只要 App 和废纸篓：最小化的窗口带着标题、文件夹名也算内容，都不给，
+    /// 这样剩下的和「有哪些 App 开着」是同一类信息，不用另外问用户。
+    static func scanDock(pid: pid_t, query: String) throws -> Scan {
+        let app = application(pid)
+        var items: [Item] = []
+        for list in elements(copy(app, kAXChildrenAttribute)) {
+            for handle in elements(copy(list, kAXChildrenAttribute)) {
+                let subrole = string(copy(handle, kAXSubroleAttribute))
+                guard subrole == "AXApplicationDockItem" || subrole == "AXTrashDockItem",
+                      let name = string(copy(handle, kAXTitleAttribute)), let frame = frame(of: handle),
+                      GuideText.matches(name: name, value: nil, query) else { continue }
+                items.append(Item(element: GuideElement(role: "AXDockItem", name: name, value: nil, frameCG: frame, place: .dock), handle: handle, clip: nil))
+            }
+        }
+        guard !items.isEmpty || !query.isEmpty else { throw Failure.unreadable }
+        let screen = items.first.flatMap { nearestScreen(to: $0.element.frameCG) } ?? CGDisplayBounds(CGMainDisplayID())
+        return Scan(window: ScreenWindow(id: 0, pid: pid, layer: 0, frame: screen, name: nil), title: nil, items: items, menus: [],
+                    truncated: false, screenshot: .unsure, otherWindows: [])
+    }
+
+    /// 离这个矩形最近的屏幕（CG 坐标）；在屏幕里的距离是 0。
+    static func nearestScreen(to frame: CGRect) -> CGRect? {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return nil }
+        func distance(_ screen: CGRect) -> CGFloat {
+            hypot(max(screen.minX - frame.midX, 0, frame.midX - screen.maxX), max(screen.minY - frame.midY, 0, frame.midY - screen.maxY))
+        }
+        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }.min { distance($0) < distance($1) }
+    }
+
     // MARK: - 菜单栏
 
     /// 菜单栏每一项都给编号；展开着的菜单给里面的项编号，没展开的只给路径。

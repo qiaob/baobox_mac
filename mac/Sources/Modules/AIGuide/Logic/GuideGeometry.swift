@@ -21,6 +21,11 @@ enum GuideGeometry {
         return part
     }
 
+    /// 屏幕外的目标对应的那小段屏幕边（给气泡定位）。
+    static func edgeRect(of frame: CGRect, in screen: CGRect) -> CGRect {
+        CGRect(x: max(screen.minX, min(frame.midX, screen.maxX - 1)), y: max(screen.minY, min(frame.midY, screen.maxY - 1)), width: 1, height: 1)
+    }
+
     static func ringRect(target: CGRect) -> CGRect { target.insetBy(dx: -ringPadding, dy: -ringPadding) }
 
     /// 点在圈里（含描边的外扩）算点中。

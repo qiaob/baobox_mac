@@ -12,6 +12,8 @@ struct GuideElement: Equatable {
         case menuBar
         /// 已经展开的菜单里的一项。
         case openMenu
+        /// 程序坞里的一个图标。
+        case dock
     }
 
     let role: String
@@ -35,6 +37,7 @@ struct GuideElement: Equatable {
         case "AXMenuButton": return "menubutton"
         case "AXMenuItem", "AXMenuBarItem": return "menuitem"
         case "AXTabButton": return "tab"
+        case "AXDockItem": return "icon"
         case "AXDisclosureTriangle": return "disclosure"
         default:
             return role.hasPrefix("AX") ? String(role.dropFirst(2)).lowercased() : role.lowercased()

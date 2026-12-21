@@ -95,6 +95,7 @@ enum GuideText {
         case .offscreen: parts.append("offscreen (the user must scroll to it)")
         case .menuBar: parts.append("in the menu bar")
         case .openMenu: parts.append("in the open menu")
+        case .dock: parts.append("in the Dock")
         }
         if !element.enabled { parts.append("disabled") }
         return parts.joined(separator: " ")

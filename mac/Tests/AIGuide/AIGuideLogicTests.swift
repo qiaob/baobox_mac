@@ -130,4 +130,13 @@ final class AIGuideLogicTests: XCTestCase {
         XCTAssertNil(GuideGeometry.visiblePart(CGRect(x: 0, y: 500, width: 100, height: 30), in: clip))
         XCTAssertEqual(GuideGeometry.visiblePart(CGRect(x: 10, y: 10, width: 4, height: 4), in: clip), CGRect(x: 10, y: 10, width: 4, height: 4))
     }
+
+    func testDockIconsAndHiddenDockEdge() {
+        let icon = GuideElement(role: "AXDockItem", name: "Safari", value: nil, frameCG: CGRect(x: 100, y: 898, width: 63, height: 79), place: .dock)
+        XCTAssertEqual(GuideText.line(icon, id: GuideElementID(snapshot: 1, index: 2), window: .zero), "s1e2 icon \"Safari\" in the Dock")
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        // 藏在屏幕下面：气泡贴着底边那一点。
+        let edge = GuideGeometry.edgeRect(of: CGRect(x: 100, y: 1000, width: 60, height: 80), in: screen)
+        XCTAssertEqual(edge, CGRect(x: 130, y: 981, width: 1, height: 1))
+    }
 }

@@ -19,7 +19,7 @@ copied config.
 4. The first time it looks at an app you are asked: **Don't Allow / Allow for 1 Hour / Always Allow**
 5. Click where the ring is. To stop, press the ✕ in the bubble or **esc**
 
-If the window is covered, no ring is drawn and the bubble asks you to switch to it; if the target is scrolled out of
+If the app isn't open yet, or is on another desktop, it circles the app's Dock icon first. If the window is covered, no ring is drawn and the bubble asks you to switch to it; if the target is scrolled out of
 view, it asks you to scroll back.
 
 ## Permissions
