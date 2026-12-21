@@ -285,12 +285,12 @@ struct MCPDetail: View {
                 }
                 ConfigFormDivider()
                 registrationRow("Claude Code", registered: inClaude,
-                                register: { try? CaptureMCPServer.registerInClaude() },
-                                unregister: { try? CaptureMCPServer.unregisterFromClaude() })
+                                register: { try? CaptureMCPServer.registration.register(in: .claudeCode) },
+                                unregister: { try? CaptureMCPServer.registration.unregister(from: .claudeCode) })
                 ConfigFormDivider()
                 registrationRow("Codex", registered: inCodex,
-                                register: { try? CaptureMCPServer.registerInCodex() },
-                                unregister: { try? CaptureMCPServer.unregisterFromCodex() })
+                                register: { try? CaptureMCPServer.registration.register(in: .codex) },
+                                unregister: { try? CaptureMCPServer.registration.unregister(from: .codex) })
                 ConfigFormDivider()
                 ConfigFormRow(title: "netcapture.config.mcp.redact", note: "netcapture.config.mcp.redactNote") {
                     Toggle("", isOn: $redact).toggleStyle(.switch).labelsHidden().controlSize(.small)
@@ -330,8 +330,8 @@ struct MCPDetail: View {
 
     private func refreshRegistration() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let claude = CaptureMCPServer.isRegisteredInClaude()
-            let codex = CaptureMCPServer.isRegisteredInCodex()
+            let claude = CaptureMCPServer.registration.isRegistered(in: .claudeCode)
+            let codex = CaptureMCPServer.registration.isRegistered(in: .codex)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     inClaude = claude

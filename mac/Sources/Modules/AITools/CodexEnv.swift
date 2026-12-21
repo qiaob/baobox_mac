@@ -197,6 +197,9 @@ enum CodexEnv {
         // 去掉可能的引号包裹。
         if name.hasPrefix("\"") && name.hasSuffix("\"") && name.count >= 2 {
             name = String(name.dropFirst().dropLast())
+        } else if name.contains(".") {
+            // [mcp_servers.<name>.http_headers] / .env 这样的子段，不是另一个服务器。
+            return nil
         }
         return name.isEmpty ? nil : name
     }
