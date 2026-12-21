@@ -329,6 +329,19 @@ enum WindowReader {
 
     static func window(of element: AXUIElement) -> AXUIElement? { self.element(copy(element, kAXWindowAttribute)) }
 
+    /// `inner` 就是 `outer`，或者在它里面。到 App 那一层为止。
+    static func contains(_ outer: AXUIElement, _ inner: AXUIElement) -> Bool {
+        var current: AXUIElement? = inner
+        for _ in 0..<60 {
+            guard let node = current, string(copy(node, kAXRoleAttribute)) != kAXApplicationRole as String else { return false }
+            if CFEqual(node, outer) { return true }
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return false
+    }
+
+    static func value(of element: AXUIElement) -> String? { string(copy(element, kAXValueAttribute)) }
+
     static func focusedTitle(pid: pid_t) -> String? {
         element(copy(application(pid), kAXFocusedWindowAttribute)).flatMap { string(copy($0, kAXTitleAttribute)) }
     }

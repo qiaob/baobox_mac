@@ -30,18 +30,19 @@ extension AIGuideService {
         let icon: NSImage?
     }
 
-    private struct Stop: Error { let reply: MCPToolResult }
-    private static func stop(_ text: String) -> Stop { Stop(reply: .error(text)) }
+    private struct Stop: Error { let message: String }
+    private static func stop(_ text: String) -> Stop { Stop(message: text) }
 
     func act(_ name: String, _ raw: [String: Any], client: String) async -> MCPToolResult {
         guard Self.actionsEnabled else {
             return .error("The user has not let AI operate apps (Baobox settings, AI Guide). Use point and let them click, or ask them to turn it on.")
         }
         guard Permissions.hasAccessibility else { return .error("Baobox has no \(Permissions.accessibilityName) permission.") }
-        guard !isActing else { return .error("Another action is still running. Do one action at a time.") }
-        isActing = true
+        guard actingClient == nil else { return .error("Another action is still running. Do one action at a time.") }
+        actingClient = client
+        usedApproval = false
         defer {
-            isActing = false
+            actingClient = nil
             GuideSession.shared.hideRing()
         }
         let generation = actionGeneration
@@ -56,7 +57,7 @@ extension AIGuideService {
         } catch let error as GuideArgumentError {
             return .error(error.message)
         } catch let stop as Stop {
-            return stop.reply
+            return .error(stop.message)
         } catch {
             return .error("the action failed")
         }
@@ -71,18 +72,20 @@ extension AIGuideService {
         let label = element.name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickUnnamed")
         try await check(GuideActionPolicy.click(name: element.name, role: element.role), label, subject, client, generation)
         let rect = try await approach(subject, client, generation)
-        let handle = try self.handle(subject), inWeb = subject.item?.inWeb == true, pid = subject.pid
+        let handle = try self.handle(subject), inWeb = subject.item?.inWeb == true
         let point = CGPoint(x: rect.midX, y: rect.midY)
         try ready(subject, client, generation)
         let done = await Self.inBackground { () -> Bool in
             // 原生控件直接按，不动鼠标；网页里的「按」常常没反应，用真的点击。
             if !arguments.right, !arguments.double, !inWeb, WindowReader.canPress(handle), GuideInput.press(handle) { return true }
-            guard GuideInput.hits(point, pid: pid) else { return false }
+            guard GuideInput.hits(point, handle) else { return false }
             GuideInput.click(at: point, right: arguments.right, double: arguments.double)
             return true
         }
         guard done else { throw Self.stop("not_visible: something else is covering the element. Look again.") }
-        return await finish("clicked", label, subject, client)
+        // 开菜单不算「做过别的」：菜单里要确认的那一项，用户去点「允许」时菜单会收起，得重开。
+        let place = subject.item?.element.place
+        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right || place == .menuBar || place == .openMenu)
     }
 
     private func type(_ arguments: TypeArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
@@ -98,12 +101,16 @@ extension AIGuideService {
         let focused = await Self.inBackground { () -> Bool in
             GuideInput.focus(handle)
             if WindowReader.waitForFocus(handle, pid: pid) { return true }
-            guard GuideInput.hits(point, pid: pid) else { return false }
+            guard GuideInput.hits(point, handle) else { return false }
             GuideInput.click(at: point, right: false, double: false)
             return WindowReader.waitForFocus(handle, pid: pid)
         }
         guard focused else { throw Self.stop("Could not put the cursor in this field. Click it, look again, then type.") }
         try ready(subject, client, generation)
+        // 已经是这段字了：再写一遍，有的输入框会变成两份。
+        if arguments.replace, await Self.inBackground({ WindowReader.value(of: handle) }) == arguments.text {
+            return await finish("typed", label, subject, client, generation)
+        }
         if arguments.replace {
             await Self.inBackground {
                 if let key = try? GuideKey(parsing: "cmd+a") { GuideInput.press(key, pid: pid) }
@@ -113,9 +120,12 @@ extension AIGuideService {
         }
         guard !IsSecureEventInputEnabled() else { throw Self.stop("A password field is active somewhere. Baobox does not type now.") }
         let result = await TextInserter.insert(arguments.text, into: NSRunningApplication(processIdentifier: pid), copyOnFailure: false,
-                                               checkKeyboardBeforePaste: true)
+                                               checkKeyboardBeforePaste: true) { [weak self] in
+            (try? self?.ready(subject, client, generation)) != nil
+        }
+        try stillGoing(client, generation)
         guard result.inserted else { throw Self.stop("The text could not be entered. Click the field, look again and retry.") }
-        return await finish("typed", label, subject, client)
+        return await finish("typed", label, subject, client, generation)
     }
 
     private func press(_ arguments: PressArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
@@ -128,42 +138,60 @@ extension AIGuideService {
                               windowID: nil, item: nil, icon: app.icon)
         try await permit(subject, client, generation)
         let pid = subject.pid
-        var pressed: [String] = []
-        for key in arguments.keys {
-            // 前面的键可能移动了焦点，每一下都重新看。
+        func verdict(_ key: GuideKey) async -> GuideActionPolicy.Verdict {
             let inPassword = await Self.inBackground { WindowReader.focusIsSecure(pid: pid) } || IsSecureEventInputEnabled()
-            let label = L("aiguide.log.press \(key.text)")
-            try await check(GuideActionPolicy.press(key, inPassword: inPassword, bundleID: subject.bundleID), label, subject, client, generation)
-            if pressed.isEmpty { try await bringForward(subject, client, generation) }
-            try ready(subject, client, generation)
-            await Self.inBackground { GuideInput.press(key, pid: pid) }
-            pressed.append(key.text)
+            return GuideActionPolicy.press(key, inPassword: inPassword, bundleID: subject.bundleID)
         }
-        let all = pressed.joined(separator: " ")
-        return await finish("pressed \(all)", L("aiguide.log.press \(all)"), subject, client)
+        let all = arguments.keys.map(\.text).joined(separator: " ")
+        // 要问的先问完再开始按：按到一半停下来问，重来时前面的键会重复。
+        for key in arguments.keys {
+            guard await verdict(key) == .confirm else { continue }
+            try await check(.confirm, L("aiguide.log.press \(all)"), subject, client, generation)
+            break
+        }
+        try await bringForward(subject, client, generation)
+        var pressed: [String] = []
+        do {
+            for key in arguments.keys {
+                // 前面的键可能移动了焦点、换了页，每一下都重新看。
+                if case .forbidden(let reason) = await verdict(key) { throw Self.stop(reason) }
+                try await checkPage(subject)
+                try ready(subject, client, generation)
+                await Self.inBackground { GuideInput.press(key, pid: pid) }
+                pressed.append(key.text)
+            }
+        } catch let stop as Stop where !pressed.isEmpty {
+            let done = pressed.joined(separator: " ")
+            record(L("aiguide.log.press \(done)"), subject, client)
+            approvals = [:]
+            throw Self.stop("Only pressed: \(done). The rest was not pressed. \(stop.message)")
+        }
+        return await finish("pressed \(all)", L("aiguide.log.press \(all)"), subject, client, generation)
     }
 
     private func scroll(_ arguments: ScrollArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
         let subject = try subject(of: arguments.element, client)
         try await permit(subject, client, generation)
         let rect = try await approach(subject, client, generation)
-        let point = CGPoint(x: rect.midX, y: rect.midY), pid = subject.pid
+        let point = CGPoint(x: rect.midX, y: rect.midY), handle = try self.handle(subject)
         try ready(subject, client, generation)
         let done = await Self.inBackground { () -> Bool in
-            guard GuideInput.hits(point, pid: pid) else { return false }
+            guard GuideInput.hits(point, handle) else { return false }
             GuideInput.scroll(at: point, dx: arguments.dx, dy: arguments.dy)
             return true
         }
         guard done else { throw Self.stop("not_visible: something else is covering the element. Look again.") }
-        return await finish("scrolled", L("aiguide.log.scroll"), subject, client)
+        return await finish("scrolled", L("aiguide.log.scroll"), subject, client, generation)
     }
 
     private func openApp(_ raw: [String: Any], _ client: String, _ generation: Int) async throws -> MCPToolResult {
         guard let wanted = GuideArguments.text(raw["app"]) else { throw GuideArgumentError(message: "app is required") }
         var url: URL?
-        if case .success(let running) = Self.resolve(wanted), running.activationPolicy == .regular { url = running.bundleURL }
+        if case .success(let running) = Self.resolve(wanted, exactOnly: true), running.activationPolicy == .regular { url = running.bundleURL }
         if url == nil { url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: wanted) }
         if url == nil { url = await Self.inBackground { Self.installedApp(named: wanted) } }
+        // 只有名字对得上一部分的放最后：没开微信时，不能打开正在运行的「微信开发者工具」。
+        if url == nil, case .success(let running) = Self.resolve(wanted), running.activationPolicy == .regular { url = running.bundleURL }
         guard let url, let bundleID = Bundle(url: url)?.bundleIdentifier, bundleID != Bundle.main.bundleIdentifier else {
             throw Self.stop("No app called \"\(GuideText.oneLine(wanted, limit: 60))\" is installed.")
         }
@@ -175,17 +203,26 @@ extension AIGuideService {
         try ready(subject, client, generation, needsFront: false)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        guard let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration) else {
-            throw Self.stop("\(name) could not be opened.")
+        // 冷启动可能停在系统的「确定要打开吗」上，一直不回来：不能一直等。
+        var opened: Result<NSRunningApplication, Error>?
+        Task { @MainActor in
+            do { opened = .success(try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)) } catch { opened = .failure(error) }
         }
+        for _ in 0..<150 where opened == nil {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            try stillGoing(client, generation)
+        }
+        guard let opened else { throw Self.stop("\(name) is taking long to open. The Mac may be asking the user something. Look again in a moment.") }
+        guard case .success(let app) = opened else { throw Self.stop("\(name) could not be opened.") }
         let pid = app.processIdentifier
         subject = Subject(pid: pid, bundleID: bundleID, app: name, windowID: nil, item: nil, icon: nil)
         // 等它的窗口出来（切桌面、冷启动都要时间）。
         for _ in 0..<25 {
             try? await Task.sleep(nanoseconds: 200_000_000)
+            guard actionGeneration == generation else { break }
             if await Self.inBackground({ WindowReader.screenWindows().contains { $0.pid == pid && $0.layer == 0 && $0.frame.width >= 100 } }) { break }
         }
-        return await finish("opened", L("aiguide.log.open"), subject, client)
+        return await finish("opened", L("aiguide.log.open"), subject, client, generation)
     }
 
     private nonisolated static func installedApp(named wanted: String) -> URL? {
@@ -214,8 +251,7 @@ extension AIGuideService {
     /// 这个 App 能不能操作：不许的直接拒绝，没问过的问用户。
     private func permit(_ subject: Subject, _ client: String, _ generation: Int) async throws {
         let pid = subject.pid
-        let title = pid == 0 ? nil : await Self.inBackground { WindowReader.focusedTitle(pid: pid) }
-        if let refusal = GuideActionPolicy.appRefusal(bundleID: subject.bundleID, windowTitle: title) { throw Self.stop(refusal) }
+        if pid != 0 { try await checkPage(subject) }
         guard grants.decision(client: client, bundleID: subject.bundleID) != .denied else {
             throw Self.stop("The user does not allow you to look at \(subject.app).")
         }
@@ -236,7 +272,15 @@ extension AIGuideService {
         }
     }
 
-    /// 撤不回来的动作当场问一次。答晚了（AI 已经走了）的「允许」留两分钟，同样的动作再来时用掉。
+    /// 系统设置里换一页就可能进到不许动的那页：动手前都要看。
+    private func checkPage(_ subject: Subject) async throws {
+        let pid = subject.pid
+        guard GuideActionPolicy.hasProtectedPages(subject.bundleID) else { return }
+        let title = await Self.inBackground { WindowReader.focusedTitle(pid: pid) }
+        if let refusal = GuideActionPolicy.appRefusal(bundleID: subject.bundleID, windowTitle: title) { throw Self.stop(refusal) }
+    }
+
+    /// 撤不回来的动作当场问一次。「允许」留两分钟：答晚了、或同意之后没做成，同样的动作再来时不用再问。
     private func check(_ verdict: GuideActionPolicy.Verdict, _ label: String, _ subject: Subject, _ client: String, _ generation: Int) async throws {
         switch verdict {
         case .allowed: return
@@ -244,15 +288,19 @@ extension AIGuideService {
         case .confirm: break
         }
         // 带上位置：给这个「删除」的许可不能用到另一个「删除」上。
-        let place = subject.item.map { "\($0.element.frameCG)" } ?? ""
+        let pid = subject.pid
+        var place = "\(subject.windowID ?? 0) " + (subject.item.map { "\($0.element.frameCG)" } ?? "")
+        // 按键没有位置，认窗口标题：聊天 App 换了会话，标题就变了。
+        if subject.item == nil { place += await Self.inBackground { WindowReader.focusedTitle(pid: pid) } ?? "" }
         let key = ["confirm", client, subject.bundleID, label, place].joined(separator: "\u{1F}")
-        if let until = approvals.removeValue(forKey: key), Date() < until { return }
+        usedApproval = true
+        if let until = approvals[key], Date() < until { return }
         let answer = await GuideConsentPanel.shared.ask(.confirm(app: subject.app, action: label), client: client, icon: subject.icon, key: key) { [weak self] answer in
             if answer == .once { self?.approvals[key] = Date().addingTimeInterval(120) }
         }
         try stillGoing(client, generation)
         switch answer {
-        case .once?: approvals[key] = nil
+        case .once?: return
         case nil: throw Self.stop("waiting_for_permission: the user has not answered yet. Tell them Baobox is asking, then call this again.")
         default: throw Self.stop("The user declined this action. Ask them what to do instead.")
         }
@@ -278,7 +326,12 @@ extension AIGuideService {
         try await waitForUser(subject, client, generation)
         var now = await sight()
         let isFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == subject.pid
-        if case .visible = now, isFront {} else if item.element.place != .openMenu {
+        var isClear = false
+        if case .visible(let rect) = now, isFront {
+            // 同一个 App 的另一扇窗也可能盖着它。
+            isClear = await Self.inBackground { GuideInput.hits(CGPoint(x: rect.midX, y: rect.midY), item.handle) }
+        }
+        if !isClear, item.element.place != .openMenu {
             try await bringForward(subject, client, generation)
             now = await sight()
         }
@@ -291,6 +344,7 @@ extension AIGuideService {
         GuideSession.shared.showRing(around: first)
         try? await Task.sleep(nanoseconds: 400_000_000)
         _ = try await liveElement(subject)
+        try await checkPage(subject)
         return try rect(await sight(), subject)
     }
 
@@ -326,7 +380,7 @@ extension AIGuideService {
 
     /// 期间没被停、没断开、没关开关。
     private func stillGoing(_ client: String, _ generation: Int) throws {
-        guard isActive(client), Self.actionsEnabled else { throw Stop(reply: Self.inactive) }
+        guard isActive(client), Self.actionsEnabled else { throw Self.stop(Self.inactiveMessage) }
         guard actionGeneration == generation else {
             throw Self.stop("The user stopped you. Do not continue; ask them what they want.")
         }
@@ -348,13 +402,26 @@ extension AIGuideService {
 
     // MARK: - 做完
 
-    /// 记一笔，等界面变完，带上新的清单。
-    private func finish(_ outcome: String, _ label: String, _ subject: Subject, _ client: String) async -> MCPToolResult {
+    private func record(_ label: String, _ subject: Subject, _ client: String) {
         actionLog.insert(LogEntry(client: client, app: subject.app, text: label), at: 0)
         if actionLog.count > 50 { actionLog.removeLast(actionLog.count - 50) }
+    }
+
+    /// 记一笔，等界面变完，带上新的清单。
+    private func finish(_ outcome: String, _ label: String, _ subject: Subject, _ client: String, _ generation: Int,
+                        opensMenu: Bool = false) async -> MCPToolResult {
+        record(label, subject, client)
+        // 许可只管眼前这一下：用掉了、或做了别的动作，都作废。
+        if usedApproval || !opensMenu { approvals = [:] }
         GuideSession.shared.hideRing()
-        GuideSession.shared.begin(client: client, app: subject.app)
-        try? await Task.sleep(nanoseconds: 700_000_000)
+        do {
+            try stillGoing(client, generation)
+            GuideSession.shared.begin(client: client, app: subject.app)
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            try stillGoing(client, generation)
+        } catch {
+            return .error("\(outcome), but then: \((error as? Stop)?.message ?? "stopped")")
+        }
         guard let app = NSRunningApplication(processIdentifier: subject.pid), !app.isTerminated else { return .text("\(outcome). \(subject.app) is no longer running.") }
         let reply = await read(app, bundleID: subject.bundleID, LookArguments([:]), client: client)
         let text = reply.content.first?["text"] as? String ?? ""

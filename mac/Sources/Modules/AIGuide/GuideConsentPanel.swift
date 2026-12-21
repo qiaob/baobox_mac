@@ -15,6 +15,11 @@ final class GuideConsentPanel {
         /// 撤不回来的一个动作。
         case confirm(app: String, action: String)
 
+        var isAction: Bool {
+            if case .look = self { return false }
+            return true
+        }
+
         func title(client: String) -> String {
             switch self {
             case .look(let app): return L("aiguide.consent.title \(client) \(app)")
@@ -96,6 +101,11 @@ final class GuideConsentPanel {
     /// 断开一个客户端：它在问的、在排队的都撤掉，不记答案。
     func cancel(client: String) {
         for request in queue where request.client == client { finish(request, nil) }
+    }
+
+    /// 用户叫停、关掉「允许操作」：操作类的问题撤掉（`client` 为 nil = 所有客户端），问能不能看的留着。
+    func cancelActions(client: String? = nil) {
+        for request in queue where request.question.isAction && (client == nil || request.client == client) { finish(request, nil) }
     }
 
     func cancelAll() {

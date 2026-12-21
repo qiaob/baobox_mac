@@ -38,9 +38,10 @@ enum TextInserter {
     /// `target` 为 nil = 此刻的前台 App。`copyOnFailure` 为 false 时插不进去只返回 `.copied(原因)`、不动剪贴板
     /// （连续听写攒到结束一次复制，docs/dictation/TECH_DESIGN.md §3.1）。
     /// `checkKeyboardBeforePaste`：走粘贴那条路之前先看系统键盘焦点（只有快速入口的 ⌘⏎ 插入传 true，
-    /// docs/launcher/TECH_DESIGN.md §4）；不传时和以前完全一样。
+    /// docs/launcher/TECH_DESIGN.md §4）；不传时和以前完全一样。`stillOK`：发 ⌘V 前最后问一次（AI 操作用）。
     static func insert(_ text: String, into target: NSRunningApplication? = nil, mode: Mode = .auto,
-                       copyOnFailure: Bool = true, checkKeyboardBeforePaste: Bool = false) async -> Result {
+                       copyOnFailure: Bool = true, checkKeyboardBeforePaste: Bool = false,
+                       stillOK: (@MainActor () -> Bool)? = nil) async -> Result {
         guard !text.isEmpty else { return .ax }
         func fail(_ reason: TextInsertionPolicy.CopyReason) -> Result {
             copyOnFailure ? copy(text, reason: reason) : .copied(reason)
@@ -72,13 +73,13 @@ enum TextInserter {
         case .copy(let reason):
             return fail(reason)
         case .paste:
-            return await paste(text, into: app, copyOnFailure: copyOnFailure, checkKeyboard: checkKeyboardBeforePaste)
+            return await paste(text, into: app, copyOnFailure: copyOnFailure, checkKeyboard: checkKeyboardBeforePaste, stillOK: stillOK)
         case .accessibility:
             if let element = probe?.element, await writeViaAccessibility(text, into: element) {
                 return .ax
             }
             log.notice("accessibility write did not take in \(bundle, privacy: .public), pasting instead")
-            return await paste(text, into: app, copyOnFailure: copyOnFailure, checkKeyboard: checkKeyboardBeforePaste)
+            return await paste(text, into: app, copyOnFailure: copyOnFailure, checkKeyboard: checkKeyboardBeforePaste, stillOK: stillOK)
         }
     }
 
@@ -122,7 +123,7 @@ enum TextInserter {
     }
 
     private static func paste(_ text: String, into app: NSRunningApplication, copyOnFailure: Bool,
-                              checkKeyboard: Bool) async -> Result {
+                              checkKeyboard: Bool, stillOK: (@MainActor () -> Bool)?) async -> Result {
         // 调用方要求（快速入口的 ⌘⏎ 插入）：发 ⌘V 前先看系统键盘焦点（docs/launcher/TECH_DESIGN.md §4）。
         // 在第三个 App 那里（别的启动器留下的借焦点）就不粘 —— 会粘进那个 App；复制给用户再回执。不复制时不回执（回执说的是「已复制」）。
         if checkKeyboard {
@@ -138,7 +139,7 @@ enum TextInserter {
         for _ in 0..<20 where PasteboardBorrow.isActive {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
-        if await PasteboardBorrow.paste(text) { return .paste }
+        if await PasteboardBorrow.paste(text, stillOK: stillOK) { return .paste }
         return copyOnFailure ? copy(text, reason: .busy) : .copied(.busy)
     }
 

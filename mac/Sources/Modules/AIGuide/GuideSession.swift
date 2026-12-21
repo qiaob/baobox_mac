@@ -47,6 +47,11 @@ final class GuideSession {
         monitors = []
     }
 
+    /// 只收掉这个客户端的。
+    func end(client: String) {
+        if self.client == client { end() }
+    }
+
     private func stopByUser() {
         guard let client else { return }
         end()
@@ -56,6 +61,7 @@ final class GuideSession {
     // MARK: - 用户在不在动
 
     var userIsQuiet: Bool {
+        guard NSEvent.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
         // 光标在密码框里时系统不把按键给监听看：改问系统离上一次按键多久。
         if IsSecureEventInputEnabled(), CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < Self.quietTime { return false }
         return Date().timeIntervalSince(lastUserInput) >= Self.quietTime
@@ -76,7 +82,7 @@ final class GuideSession {
         let idle = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
             .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
         lastUserInput = Date().addingTimeInterval(-idle)
-        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { event in
             MainActor.assumeIsolated { GuideSession.shared.handle(event) }
         }) { monitors.append(monitor) }

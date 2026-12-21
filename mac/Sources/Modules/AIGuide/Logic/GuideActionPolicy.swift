@@ -12,10 +12,12 @@ enum GuideActionPolicy {
     /// 系统设置里不许动的页（窗口标题就是页名）。
     private static let protectedPanes = ["privacy", "password", "隐私", "密码", "隱私", "密碼"]
 
-    /// 不许操作这个 App（或它现在这一页）的理由；nil = 可以。
+    static func hasProtectedPages(_ bundleID: String) -> Bool { bundleID.lowercased() == "com.apple.systempreferences" }
+
+    /// 不许操作这个 App（或它现在这一页）的理由；nil = 可以。读不到页名就当不许。
     static func appRefusal(bundleID: String, windowTitle: String?) -> String? {
         let title = (windowTitle ?? "").lowercased()
-        if bundleID.lowercased() == "com.apple.systempreferences", protectedPanes.contains(where: title.contains) {
+        if hasProtectedPages(bundleID), title.isEmpty || protectedPanes.contains(where: title.contains) {
             return "Baobox does not operate this page of System Settings. Use point and let the user do it."
         }
         return nil

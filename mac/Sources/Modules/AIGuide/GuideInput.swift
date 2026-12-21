@@ -3,20 +3,19 @@ import ApplicationServices
 
 /// 真的点、按、滚（docs/ai-guide/ACTIONS.md §1）。**后台线程调用**。要不要做、能不能做由 `AIGuideActions` 先判断。
 enum GuideInput {
-    /// 这个点上最上面的元素是不是这个 App 的。网页内容可能属于浏览器的子进程，所以也认它所在的窗口。
-    static func hits(_ point: CGPoint, pid: pid_t) -> Bool {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.5)
+    /// 点这个位置会不会点到它：那里最上面的元素得是它、它里面的，或者只能认到它外面那层（有的 App 认不细）。
+    /// 同一个 App 的另一扇窗、网页里后弹出来的遮罩盖住它时返回 false。
+    static func hits(_ point: CGPoint, _ handle: AXUIElement) -> Bool {
+        // 不给系统级元素设超时：那会改掉整个进程的 AX 超时。
         var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found) == .success, let found else { return false }
-        if owner(of: found) == pid { return true }
-        return WindowReader.window(of: found).map { owner(of: $0) == pid } ?? false
-    }
-
-    private static func owner(of element: AXUIElement) -> pid_t {
-        var pid: pid_t = 0
-        AXUIElementGetPid(element, &pid)
-        return pid
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &found) == .success, let found else { return false }
+        AXUIElementSetMessagingTimeout(found, 0.5)
+        if WindowReader.contains(handle, found) || WindowReader.contains(found, handle) { return true }
+        // 盖在它上面的一行字、一个图标（同一扇窗、不超出它、自己不能点）：点下去还是它。
+        guard !WindowReader.canPress(found), let inner = WindowReader.frame(of: found), let outer = WindowReader.frame(of: handle),
+              outer.insetBy(dx: -2, dy: -2).contains(inner),
+              let window = WindowReader.window(of: found), let own = WindowReader.window(of: handle) else { return false }
+        return CFEqual(window, own)
     }
 
     /// 把 App 带到前台，并把这扇窗提到最上面。
@@ -33,10 +32,10 @@ enum GuideInput {
         AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
     }
 
-    /// 不动鼠标地按一下。App 弹出菜单、对话框时会一直不回话，超时也算按到了。
+    /// 不动鼠标地按一下；false = 它不支持「按」。别的错误也当按过了：App 弹出菜单、对话框时会一直不回话，
+    /// 按钮跟着对话框一起没了时会报错，再补一下就点到底下去了。
     static func press(_ element: AXUIElement) -> Bool {
-        let status = AXUIElementPerformAction(element, kAXPressAction as CFString)
-        return status == .success || status == .cannotComplete
+        AXUIElementPerformAction(element, kAXPressAction as CFString) != .actionUnsupported
     }
 
     static func click(at point: CGPoint, right: Bool, double: Bool) {
@@ -44,6 +43,7 @@ enum GuideInput {
         let button: CGMouseButton = right ? .right : .left
         func post(_ type: CGEventType, count: Int64) {
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+            event?.flags = []
             if count > 0 { event?.setIntegerValueField(.mouseEventClickState, value: count) }
             event?.post(tap: .cghidEventTap)
             usleep(20_000)

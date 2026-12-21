@@ -2,7 +2,7 @@ import XCTest
 
 final class AIGuideActionTests: XCTestCase {
     func testRefusedApps() {
-        for (id, title) in [("com.apple.systempreferences", "隐私与安全性"), ("com.apple.systempreferences", "Privacy & Security")] as [(String, String?)] {
+        for (id, title) in [("com.apple.systempreferences", "隐私与安全性"), ("com.apple.systempreferences", "Privacy & Security"), ("com.apple.systempreferences", nil)] as [(String, String?)] {
             XCTAssertNotNil(GuideActionPolicy.appRefusal(bundleID: id, windowTitle: title), id)
         }
         for (id, title) in [("com.brave.Browser", "Privacy policy"), ("com.apple.Notes", nil), ("com.microsoft.VSCode", nil), ("com.apple.Terminal", nil), ("com.1password.1password", nil),

@@ -13,10 +13,11 @@ final class AIGuideService: ObservableObject {
     @Published private(set) var actionGrants: GuideGrants
     /// 最近的操作，新的在前；只在内存里。
     @Published var actionLog: [LogEntry] = []
-    /// 答晚了的「允许这一次」→ 到什么时候为止。
+    /// 「允许这一次」→ 到什么时候为止。动作做成、或中间做过别的动作就清掉。
     var approvals: [String: Date] = [:]
-    /// 一次只做一个动作。
-    var isActing = false
+    var usedApproval = false
+    /// 正在做动作的客户端；一次只做一个。
+    var actingClient: String?
     /// 用户每叫停一次加一：进行中的动作发现变了就不再往下做。
     private(set) var actionGeneration = 0
 
@@ -58,7 +59,8 @@ final class AIGuideService: ObservableObject {
         UserDefaults.standard.bool(forKey: AIGuideEnv.enabledKey) && AIGuideTokens.shared.has(client)
     }
 
-    static let inactive = MCPToolResult.error("The user turned this off or disconnected you. Stop using these tools.")
+    static let inactiveMessage = "The user turned this off or disconnected you. Stop using these tools."
+    static let inactive = MCPToolResult.error(inactiveMessage)
 
     func call(_ name: String, _ arguments: [String: Any], client: String) async -> MCPToolResult {
         guard isActive(client) else { return Self.inactive }
@@ -98,6 +100,7 @@ final class AIGuideService: ObservableObject {
     }
 
     func recordActionAnswer(_ answer: GuideGrants.Answer, client: String, bundleID: String, appName: String) {
+        guard Self.actionsEnabled else { return }
         actionGrants.record(answer, client: client, bundleID: bundleID, appName: appName)
         saveGrants()
     }
@@ -107,6 +110,7 @@ final class AIGuideService: ObservableObject {
         actionGeneration += 1
         approvals = [:]
         actionGrants.dropTemporary(client: client)
+        GuideConsentPanel.shared.cancelActions(client: client)
     }
 
     /// 关掉「允许操作」：全停。
@@ -114,6 +118,7 @@ final class AIGuideService: ObservableObject {
         actionGeneration += 1
         approvals = [:]
         actionGrants.dropTemporary(all: true)
+        GuideConsentPanel.shared.cancelActions()
         GuideSession.shared.end()
     }
 
@@ -129,8 +134,8 @@ final class AIGuideService: ObservableObject {
         GuideOverlay.shared.clear(client: client)
         grants.removeAll(client: client)
         actionGrants.removeAll(client: client)
-        actionGeneration += 1
-        GuideSession.shared.end()
+        if actingClient == client { actionGeneration += 1 }
+        GuideSession.shared.end(client: client)
         saveGrants()
     }
 
@@ -294,7 +299,7 @@ final class AIGuideService: ObservableObject {
     }
 
     /// 按 bundle id、显示名、App 文件名找（系统是中文时「Notes」也要找得到「备忘录」）；都不完全相同再看包含。
-    static func resolve(_ wanted: String) -> Result<NSRunningApplication, GuideArgumentError> {
+    static func resolve(_ wanted: String, exactOnly: Bool = false) -> Result<NSRunningApplication, GuideArgumentError> {
         let own = ProcessInfo.processInfo.processIdentifier
         let key = wanted.lowercased().replacingOccurrences(of: ".app", with: "", options: [.anchored, .backwards])
         let apps = NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != own && $0.activationPolicy != .prohibited }
@@ -304,7 +309,7 @@ final class AIGuideService: ObservableObject {
         let exact = apps.filter { names($0).contains(key) }
         // 同名的（同一个 App 开了两份、辅助进程）先要有 Dock 图标的。
         if let match = exact.first(where: { $0.activationPolicy == .regular }) ?? exact.first { return .success(match) }
-        let partial = apps.filter { app in app.activationPolicy == .regular && names(app).contains { $0.contains(key) } }
+        let partial = exactOnly ? [] : apps.filter { app in app.activationPolicy == .regular && names(app).contains { $0.contains(key) } }
         if partial.count == 1 { return .success(partial[0]) }
         if partial.isEmpty {
             return .failure(GuideArgumentError(message: "No running app matches \"\(GuideText.oneLine(wanted, limit: 60))\". Call look without app to see what is open; it may not be running. \(dockHint)"))
