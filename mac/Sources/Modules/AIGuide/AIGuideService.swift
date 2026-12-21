@@ -108,6 +108,8 @@ final class AIGuideService: ObservableObject {
             self?.grants.record(answer, client: client, bundleID: bundleID, appName: name)
             self?.saveGrants()
         }
+        // 等的时候关了功能、断开了它：弹窗已经撤了，不是「还没回答」。
+        guard isActive(client) else { return Self.inactive }
         switch answer {
         case .hour, .always: return nil
         case .never: return .error("The user declined to let you look at \(name). Do not ask again.")

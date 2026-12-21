@@ -106,7 +106,7 @@ BaoboxMain(@main，纯 AppKit 入口；不用 SwiftUI App —— 否则主菜单
 - `docs/packet-capture/` —— 网络抓包 v2（2026-11）：REQUIREMENTS（五个一键场景、三栏窗口）+ TECH_DESIGN（内核换成包内的 mitmproxy、桥脚本的事件与指令、§1 探针与实测记录（含还没验证的几项）、§10 分步落地）；`TOOLS.md` = 第二批功能的方案（筛噪音、请求参数分栏、重发、Mock、Protobuf / gRPC 解码；引擎侧已实现，Swift 侧待做）；`WIREGUARD-DEVICES.md` = WireGuard 多台设备（一台一张码、迁移、设备栏按名字显示）；`STARTTLS.md` = XMPP STARTTLS 解密（用 Baobox 自己的证书接管，不要私钥）；`TLS-FINGERPRINT.md` = 握手失败自动放行按「设备 + 域名 + 客户端 TLS 指纹」记（浏览器和 App 互不影响）；`TECH_DESIGN_V1.md` 是自研内核的旧方案，留档。
 - `docs/netcheck/SPEED.md` —— 网络检测的测速（Cloudflare 接口实测、延迟扣服务端时间、四条流各一个会话、窗口计算）与菜单栏实时网速（网卡筛选、计数容错、定宽模板图），§9 落地记录。
 - `docs/netcheck/DESIGN.md` —— 网络检测的 IP 检测：五项（IPv4 / IPv6 / DNS / WebRTC / 时区）各看什么、请求顺序、WebRTC 探测（隐藏 WKWebView）、隐私边界；解析与 baobox_shared 的 `netcheck` 同一套，呈现不再跟它走。
-- `docs/ai-guide/DESIGN.md` —— AI 指引：三个 MCP 工具、画圈与跟踪、令牌与授权、为什么先只指不点、探针实测。
+- `docs/ai-guide/DESIGN.md` —— AI 指引：三个 MCP 工具、画圈与跟踪、令牌与授权、为什么先只指不点、探针实测；§9 落地记录（菜单层级、密码框与截图、交出内容前复查）。
 - `docs/netcheck/TRACEROUTE.md` —— 网络检测的路由追踪：用系统 traceroute、参数、输出解析（续行、`!H` 标记）、连续不回就停（门槛 6 的依据）、主机名与归属、TUN 提示。
 - `docs/netcheck/COMPARE.md` —— IP 检测页的呈现：一张表、四样各自比、一致 / 不一致、按多数标红（没有「正确值」）；§10 落地记录。
 - `docs/scrolling-capture/DESIGN.md` —— 长截屏（滚动拼接）与「别的 App 菜单被截没了」的修复（issue #6）。
