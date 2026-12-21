@@ -108,7 +108,7 @@ enum TextRecognizer {
         let box: CGRect
     }
 
-    /// 只认字、不拼版面，从上到下、从左到右（AI 指引把画面上的字连同位置交给 AI）。
+    /// 只认字、不拼版面，从上到下、从左到右（AI 操作电脑把画面上的字连同位置交给 AI）。
     /// 不做语言纠错：游戏、图表里多是单个数字。
     private static func piecesHere(_ image: CGImage, languages: [String]) -> [Piece]? {
         let request = VNRecognizeTextRequest()

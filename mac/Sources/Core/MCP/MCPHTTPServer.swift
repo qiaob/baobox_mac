@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// 本地 MCP 服务（Streamable HTTP，`127.0.0.1:<端口>`）的监听部分，网络抓包和 AI 指引各开一个。
+/// 本地 MCP 服务（Streamable HTTP，`127.0.0.1:<端口>`）的监听部分，网络抓包和 AI 操作电脑各开一个。
 ///
 /// 传输：极简 HTTP + JSON-RPC（`initialize` / `tools/list` / `tools/call`），仅监听 loopback；工具、令牌由 `MCPToolHandler` 给。
 @MainActor

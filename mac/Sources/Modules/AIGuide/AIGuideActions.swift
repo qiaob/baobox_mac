@@ -37,7 +37,7 @@ extension AIGuideService {
 
     func act(_ name: String, _ raw: [String: Any], client: String) async -> MCPToolResult {
         guard Self.actionsEnabled else {
-            return .error("The user has not let AI operate apps (Baobox settings, AI Guide). Use point and let them click, or ask them to turn it on.")
+            return .error("The user has not let AI operate apps (Baobox settings, Computer Use). Use point and let them click, or ask them to turn it on.")
         }
         guard Permissions.hasAccessibility else { return .error("Baobox has no \(Permissions.accessibilityName) permission.") }
         guard actingClient == nil else { return .error("Another action is still running. Do one action at a time.") }

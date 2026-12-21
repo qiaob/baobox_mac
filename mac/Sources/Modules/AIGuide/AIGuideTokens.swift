@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// 能接 AI 指引的客户端。三家能一键接入，其余的共用「其他」这个身份。
+/// 能接 AI 操作电脑的客户端。三家能一键接入，其余的共用「其他」这个身份。
 struct AIGuideClient: Identifiable, Equatable {
     let id: String
     let title: String
@@ -103,7 +103,7 @@ final class AIGuideTokens: @unchecked Sendable {
     private static func write(_ token: String, _ client: String) -> Bool {
         SecItemDelete(query(client) as CFDictionary)
         var attributes = query(client)
-        attributes[kSecAttrLabel as String] = "Baobox AI Guide token (\(client))"
+        attributes[kSecAttrLabel as String] = "Baobox Computer Use token (\(client))"
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         attributes[kSecValueData as String] = Data(token.utf8)
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess

@@ -1,8 +1,8 @@
-# AI Guide
+# Computer Use
 
-[简体中文](../ai-guide.md) · English
+[简体中文](../computer-use.md) · English
 
-Menu bar → **AI Guide**. Off by default, no shortcut.
+Menu bar → **Computer Use**. Off by default, no shortcut.
 
 When you don't know your way around an app, let an AI **circle what to click** right on your screen. It can read which
 buttons a window has, draws a ring and writes one line; you do the clicking, then it points at the next step.
@@ -13,7 +13,7 @@ copied config.
 
 ## How to use it
 
-1. Settings → AI Guide: press **Connect** next to the AI you use (this also turns the feature on)
+1. Settings → Computer Use: press **Connect** next to the AI you use (this also turns the feature on)
 2. Restart that AI's session
 3. Ask it: “How do I export a PDF in Notes? Show me on screen.”
 4. The first time it looks at an app you are asked: **Don't Allow / Allow for 1 Hour / Always Allow**
@@ -24,7 +24,7 @@ view, it asks you to scroll back.
 
 ## Let AI act for you
 
-In Settings → AI Guide, turn on **Let AI click and type** (off by default) and restart the AI's session. It can then
+In Settings → Computer Use, turn on **Let AI click and type** (off by default) and restart the AI's session. It can then
 click, type, press keys, scroll and open apps for you.
 
 - The first time for each app you are asked: **Don't Allow / Allow for 1 Hour**

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 把 Baobox 的一个本地 MCP 服务写进 AI 客户端的配置文件（网络抓包、AI 指引共用）。全部在后台线程调（读写文件）。
+/// 把 Baobox 的一个本地 MCP 服务写进 AI 客户端的配置文件（网络抓包、AI 操作电脑共用）。全部在后台线程调（读写文件）。
 /// 只动自己那一条，保留其余内容；写前备份同名 `.baobox.bak`。
 struct MCPClientRegistration {
     enum Client: String, CaseIterable, Identifiable {

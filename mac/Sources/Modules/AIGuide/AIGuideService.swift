@@ -170,7 +170,7 @@ final class AIGuideService: ObservableObject {
         let name = Self.name(of: app)
         if mayLook(client, bundleID) { return nil }
         if grants.decision(client: client, bundleID: bundleID) == .denied {
-            return .error("The user does not allow you to look at \(name). They can change this in Baobox settings, AI Guide. Do not ask again.")
+            return .error("The user does not allow you to look at \(name). They can change this in Baobox settings, Computer Use. Do not ask again.")
         }
         let answer = await GuideConsentPanel.shared.ask(.look(app: name), client: client, icon: app.icon,
                                                         key: ["look", client, bundleID].joined(separator: "\u{1F}")) { [weak self] answer in
@@ -192,7 +192,7 @@ final class AIGuideService: ObservableObject {
 
     private func look(_ arguments: LookArguments, client: String) async -> MCPToolResult {
         guard Permissions.hasAccessibility else {
-            return .error("Baobox has no \(Permissions.accessibilityName) permission, so it cannot read windows. Ask the user to turn it on in Baobox settings, AI Guide.")
+            return .error("Baobox has no \(Permissions.accessibilityName) permission, so it cannot read windows. Ask the user to turn it on in Baobox settings, Computer Use.")
         }
         guard let wanted = arguments.app else { return await listApps(client: client) }
         let app: NSRunningApplication

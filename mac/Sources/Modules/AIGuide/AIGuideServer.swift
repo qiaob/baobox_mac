@@ -17,7 +17,7 @@ enum AIGuideEnv {
     }
 }
 
-/// AI 指引的本地 MCP 服务：看、指三个工具；打开「允许操作」再加五个。要令牌。
+/// AI 操作电脑的本地 MCP 服务：看、指三个工具；打开「允许操作」再加五个。要令牌。
 @MainActor
 final class AIGuideServer: MCPHTTPServer {
     static let shared = AIGuideServer()
