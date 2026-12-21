@@ -22,7 +22,9 @@ enum AIGuideEnv {
 final class AIGuideServer: MCPHTTPServer {
     static let shared = AIGuideServer()
 
-    nonisolated static let serverName = "baobox-guide"
+    /// 不叫 `computer-use`：Claude Code 自己留着这个名字。
+    nonisolated static let serverName = "baobox-computer-use"
+    private nonisolated static let oldServerName = "baobox-guide"
 
     private init() {
         super.init(name: Self.serverName, port: { AIGuideEnv.port }, handler: AIGuideHandler())
@@ -43,10 +45,22 @@ final class AIGuideServer: MCPHTTPServer {
         guard UserDefaults.standard.bool(forKey: AIGuideEnv.enabledKey) else { return }
         AIGuideTokens.shared.load()
         start()
+        DispatchQueue.global(qos: .utility).async { Self.renameOldEntries() }
     }
 
-    nonisolated static func registration(token: String) -> MCPClientRegistration {
-        MCPClientRegistration(name: serverName, url: "http://127.0.0.1:\(AIGuideEnv.port)/mcp",
+    /// 以前接入时写的是旧名字：换成新名字，令牌不变。先写新的，写成了才删旧的。
+    private nonisolated static func renameOldEntries() {
+        for client in MCPClientRegistration.Client.allCases {
+            let old = registration(token: "", name: oldServerName)
+            guard AIGuideTokens.shared.has(client.rawValue), old.isRegistered(in: client),
+                  let token = AIGuideTokens.shared.ensure(client.rawValue),
+                  (try? registration(token: token).register(in: client)) != nil else { continue }
+            try? old.unregister(from: client)
+        }
+    }
+
+    nonisolated static func registration(token: String, name: String = serverName) -> MCPClientRegistration {
+        MCPClientRegistration(name: name, url: "http://127.0.0.1:\(AIGuideEnv.port)/mcp",
                               headers: ["Authorization": "Bearer \(token)"])
     }
 

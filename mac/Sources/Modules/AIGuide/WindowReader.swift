@@ -393,19 +393,40 @@ enum WindowReader {
     }
 
     /// 最前面那扇窗里的网页还在加载。不是网页、说不清的都当加载完了。
-    static func isLoading(pid: pid_t) -> Bool {
+    static func isLoading(pid: pid_t) -> Bool { page(pid: pid)?.isLoading ?? false }
+
+    /// 最前面那扇窗的编号和位置。
+    static func frontFrame(pid: pid_t) -> (id: Int, frame: CGRect)? {
         let app = application(pid)
-        guard let window = front(readableWindows(pid: pid, app: app), app)?.handle else { return false }
+        return front(readableWindows(pid: pid, app: app), app).map { ($0.window.id, $0.window.frame) }
+    }
+
+    /// 光标在网页里面（不是地址栏这类 App 自己的输入框）。
+    static func focusIsInWeb(pid: pid_t) -> Bool {
+        var node = element(copy(application(pid), kAXFocusedUIElementAttribute))
+        for _ in 0..<60 {
+            guard let current = node else { return false }
+            if string(copy(current, kAXRoleAttribute)) == "AXWebArea" { return true }
+            node = element(copy(current, kAXParentAttribute))
+        }
+        return false
+    }
+
+    /// 最前面那扇窗里的网页；没有网页为 nil。
+    static func page(pid: pid_t) -> (address: String?, isLoading: Bool)? {
+        let app = application(pid)
+        guard let window = front(readableWindows(pid: pid, app: app), app)?.handle else { return nil }
         var queue = [window], seen = 0
         while !queue.isEmpty, seen < 300 {
             let node = queue.removeFirst()
             seen += 1
             if string(copy(node, kAXRoleAttribute)) == "AXWebArea" {
-                return copy(node, "AXLoaded") as? Bool == false || copy(node, "AXElementBusy") as? Bool == true
+                return ((copy(node, "AXURL") as? URL)?.absoluteString,
+                        copy(node, "AXLoaded") as? Bool == false || copy(node, "AXElementBusy") as? Bool == true)
             }
             queue += elements(copy(node, kAXChildrenAttribute))
         }
-        return false
+        return nil
     }
 
     /// `inner` 就是 `outer`，或者在它里面。到 App 那一层为止。

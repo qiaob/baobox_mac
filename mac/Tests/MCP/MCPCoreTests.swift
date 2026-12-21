@@ -21,19 +21,19 @@ final class MCPCoreTests: XCTestCase {
     [mcp_servers.docs]
     url = "https://example.com"
 
-    [mcp_servers.baobox-guide-extra]
+    [mcp_servers.baobox-computer-use-extra]
     command = "x"
     """
 
     func testCodexBlockRemovesChildTablesAndKeepsOthers() {
-        let added = CodexMCPBlock.adding("baobox-guide", url: "http://127.0.0.1:9292/mcp",
+        let added = CodexMCPBlock.adding("baobox-computer-use", url: "http://127.0.0.1:9292/mcp",
                                          headers: ["Authorization": "Bearer t"], to: others)
-        XCTAssertTrue(added.contains("[mcp_servers.baobox-guide.http_headers]\nAuthorization = \"Bearer t\""))
-        let removed = CodexMCPBlock.removing("baobox-guide", from: added)
+        XCTAssertTrue(added.contains("[mcp_servers.baobox-computer-use.http_headers]\nAuthorization = \"Bearer t\""))
+        let removed = CodexMCPBlock.removing("baobox-computer-use", from: added)
         XCTAssertFalse(removed.contains("Bearer"))
         XCTAssertTrue(removed.contains("[mcp_servers.docs]"))
         // 名字只是前缀相同的不能误删。
-        XCTAssertTrue(removed.contains("[mcp_servers.baobox-guide-extra]\ncommand = \"x\""))
+        XCTAssertTrue(removed.contains("[mcp_servers.baobox-computer-use-extra]\ncommand = \"x\""))
     }
 
     func testCodexBlockAddingTwiceLeavesOneBlock() {

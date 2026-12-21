@@ -260,7 +260,10 @@ final class AIGuideService: ObservableObject {
                 text.notes.append("No \(wanted): Baobox could not make sure that the window has no password field.")
             } else if let shot = await GuideCapture.capture(windows: scan.pictureWindows, frame: scan.window.frame) {
                 let origin = CGPoint(x: shot.frame.minX - scan.window.frame.minX, y: shot.frame.minY - scan.window.frame.minY)
-                if arguments.readPicture { picture = await Self.pictureText(shot, origin: origin) }
+                if arguments.readPicture {
+                    picture = await Self.pictureText(shot, origin: origin)
+                    if picture == nil { text.notes.append("Recognizing the text in the picture failed. This does not mean that there is no text. Try once more, or use screenshot.") }
+                }
                 if arguments.screenshot, let encoded = await Self.screenshot(shot) {
                     image = encoded.data
                     let factor = encoded.pointsPerPixel
@@ -309,11 +312,11 @@ final class AIGuideService: ObservableObject {
     }
 
     /// 在本机认窗口画面上的字，每行一段：文字 + 相对窗口左上角的位置。图不出这台电脑。
-    private static func pictureText(_ shot: GuideCapture.Shot, origin: CGPoint) async -> [String] {
+    private static func pictureText(_ shot: GuideCapture.Shot, origin: CGPoint) async -> [String]? {
         let size = shot.frame.size, left = origin.x, top = origin.y
         return await inBackground {
             TextRecognizer.pieces(shot.image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages,
-                                  columns: max(1, min(4, Int((size.width / 500).rounded()))), rows: max(1, min(4, Int((size.height / 320).rounded()))))
+                                  columns: max(1, min(4, Int((size.width / 500).rounded()))), rows: max(1, min(4, Int((size.height / 320).rounded()))))?
             .prefix(200).map { piece in
                 "\"\(GuideText.oneLine(piece.text, limit: GuideText.maxValueLength))\" at \(Int(piece.box.minX * size.width + left)),\(Int(piece.box.minY * size.height + top)) "
                     + "\(Int(piece.box.width * size.width))x\(Int(piece.box.height * size.height))"

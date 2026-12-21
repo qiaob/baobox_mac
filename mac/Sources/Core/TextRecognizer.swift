@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 import Vision
 
 /// 屏幕取字：Vision 本地识别（文字 + 条码/二维码）。全程离线、不联网，
@@ -11,7 +12,7 @@ import Vision
 /// 非 `@MainActor`：识别耗时（大图可能上百毫秒到秒级），一律在后台队列上调用。
 enum TextRecognizer {
 
-    struct Result {
+    struct Result: Codable {
         /// 已按版面还原过换行/分段的文本。
         let text: String
         /// 画面里的二维码 / 条码内容（去重保序）。
@@ -55,6 +56,24 @@ enum TextRecognizer {
 
     /// 同步识别一张图。失败/无结果都返回空 `Result`，不抛错、不 crash。
     static func recognize(_ image: CGImage, languages: [String]) -> Result {
+        if !isBroken, let result = recognizeHere(image, languages: languages) { return result }
+        noteBroken()
+        return TextRecognizerHelper.run(.init(languages: languages), image: image)?.result ?? Result(text: "", barcodes: [])
+    }
+
+    /// 本进程里的识别报过错：之后都换新进程认（见 `TextRecognizerHelper`）。
+    private static let broken = OSAllocatedUnfairLock(initialState: false)
+    private static var isBroken: Bool { broken.withLock { $0 } }
+    static func noteBroken() {
+        let isNew = broken.withLock { value -> Bool in
+            defer { value = true }
+            return !value
+        }
+        if isNew { Logger(subsystem: "com.baobox.app", category: "ocr").error("text recognition failed in this process, using a helper process from now on") }
+    }
+
+    /// 就在本进程里认；报错返回 nil。
+    static func recognizeHere(_ image: CGImage, languages: [String]) -> Result? {
         let textRequest = VNRecognizeTextRequest()
         textRequest.recognitionLevel = .accurate
         textRequest.usesLanguageCorrection = true
@@ -68,7 +87,7 @@ enum TextRecognizer {
         do {
             try handler.perform([textRequest, barcodeRequest])
         } catch {
-            return Result(text: "", barcodes: [])
+            return nil
         }
 
         let observations = (textRequest.results ?? [])
@@ -84,19 +103,19 @@ enum TextRecognizer {
     }
 
     /// 一段字和它在图里的位置（归一化，原点左上）。
-    struct Piece {
+    struct Piece: Codable {
         let text: String
         let box: CGRect
     }
 
     /// 只认字、不拼版面，从上到下、从左到右（AI 指引把画面上的字连同位置交给 AI）。
     /// 不做语言纠错：游戏、图表里多是单个数字。
-    static func pieces(_ image: CGImage, languages: [String]) -> [Piece] {
+    private static func piecesHere(_ image: CGImage, languages: [String]) -> [Piece]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         if !languages.isEmpty { request.recognitionLanguages = languages }
-        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else { return [] }
+        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else { return nil }
         return (request.results ?? []).compactMap { observation -> Piece? in
             guard let text = observation.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
             let box = observation.boundingBox
@@ -107,8 +126,15 @@ enum TextRecognizer {
 
     /// 切成几块分别认，再和整张的合起来：整张认时，零散的单个数字会漏、会认错（2048 棋盘上 8 成了 3，2026-12-21 实测）；
     /// 跨块的长句在块里是断的，用整张认出来的。
-    static func pieces(_ image: CGImage, languages: [String], columns: Int, rows: Int) -> [Piece] {
-        let whole = pieces(image, languages: languages)
+    /// nil = 识别失败（和「画面里没有字」是两回事）。
+    static func pieces(_ image: CGImage, languages: [String], columns: Int, rows: Int) -> [Piece]? {
+        if !isBroken, let found = piecesHere(image, languages: languages, columns: columns, rows: rows) { return found }
+        noteBroken()
+        return TextRecognizerHelper.run(.init(languages: languages, columns: columns, rows: rows), image: image)?.pieces
+    }
+
+    static func piecesHere(_ image: CGImage, languages: [String], columns: Int, rows: Int) -> [Piece]? {
+        guard let whole = piecesHere(image, languages: languages) else { return nil }
         guard columns * rows > 1 else { return whole }
         var kept: [Piece] = []
         func add(_ piece: Piece) {
@@ -122,7 +148,8 @@ enum TextRecognizer {
         for tile in tiles(columns: columns, rows: rows) {
             let part = CGRect(x: tile.minX * size.width, y: tile.minY * size.height, width: tile.width * size.width, height: tile.height * size.height).integral
             guard let crop = image.cropping(to: part) else { continue }
-            for piece in pieces(crop, languages: languages) where !isCut(piece.box, tile: tile) {
+            guard let found = piecesHere(crop, languages: languages) else { return nil }
+            for piece in found where !isCut(piece.box, tile: tile) {
                 add(Piece(text: piece.text, box: CGRect(x: tile.minX + piece.box.minX * tile.width, y: tile.minY + piece.box.minY * tile.height,
                                                         width: piece.box.width * tile.width, height: piece.box.height * tile.height)))
             }

@@ -159,6 +159,7 @@ extension AIGuideService {
         }
         try ready(subject, client, generation)
         try await enterText(arguments, subject, client, generation)
+        var leaving: LeavingPage?
         if arguments.enter {
             do { try ready(subject, client, generation) } catch let stop as Stop {
                 // 字已经进去了，得说清楚：再打一遍就成了两份。
@@ -168,9 +169,10 @@ extension AIGuideService {
                 throw Self.stop("The text was entered, but return was not pressed. Do not type it again: look, then press return. Reason: \(reason)")
             }
             let pid = subject.pid, key = try GuideKey(parsing: "return")
+            leaving = await leavingPage(subject)
             await Self.touching(pid) { GuideInput.press(key, pid: pid) }
         }
-        return await finish(arguments.enter ? "typed and pressed return" : "typed", label, subject, client, generation)
+        return await finish(arguments.enter ? "typed and pressed return" : "typed", label, subject, client, generation, leaving: leaving)
     }
 
     /// 圈住输入框，把光标放进去，读回确认。
@@ -259,6 +261,7 @@ extension AIGuideService {
         try await checkFrontWindow(subject, client)
         let isTerminal = TextInsertionPolicy.isTerminal(bundleID: subject.bundleID)
         var pressed: [String] = []
+        var leaving: LeavingPage?
         do {
             for key in arguments.keys {
                 // 前面的键可能移动了焦点、换了页，每一下都重新看。
@@ -270,6 +273,7 @@ extension AIGuideService {
                 }
                 try await checkPage(subject)
                 try ready(subject, client, generation)
+                leaving = key.text == "return" ? await leavingPage(subject) : nil
                 await Self.touching(pid) { GuideInput.press(key, pid: pid) }
                 pressed.append(key.text)
             }
@@ -279,7 +283,7 @@ extension AIGuideService {
             approvals = [:]
             throw Self.stop("Only pressed: \(done). The rest was not pressed. \(stop.message)")
         }
-        return await finish("pressed \(all)", L("aiguide.log.press \(all)"), subject, client, generation)
+        return await finish("pressed \(all)", L("aiguide.log.press \(all)"), subject, client, generation, leaving: leaving)
     }
 
     private func scroll(_ arguments: ScrollArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
@@ -550,6 +554,49 @@ extension AIGuideService {
 
     // MARK: - 做完
 
+    /// 在地址栏里按了回车：页面多半要换，换之前读到的都是旧的。
+    private struct LeavingPage { let address: String? }
+
+    private func leavingPage(_ subject: Subject) async -> LeavingPage? {
+        let pid = subject.pid
+        return await Self.touching(pid) {
+            guard let field = WindowReader.focusedField(pid: pid), TextInsertionPolicy.textRoles.contains(field.role),
+                  !WindowReader.focusIsInWeb(pid: pid), let page = WindowReader.page(pid: pid) else { return nil }
+            return LeavingPage(address: page.address)
+        }
+    }
+
+    /// 等到页面换了、加载完了（最多 `limit` 秒）。没等到就返回要告诉 AI 的话。
+    private func waitForPage(_ subject: Subject, leaving: LeavingPage?, _ client: String, _ generation: Int) async throws -> String? {
+        let pid = subject.pid, start = Date()
+        var hasLeft = leaving == nil
+        while true {
+            let page = await Self.touching(pid) { WindowReader.page(pid: pid) }
+            try stillGoing(client, generation)
+            guard let page else { return nil }
+            if page.isLoading || page.address != leaving?.address { hasLeft = true }
+            if hasLeft, !page.isLoading { return nil }
+            guard Date().timeIntervalSince(start) < (leaving == nil ? 4 : 8) else {
+                return hasLeft ? "The page is still loading, so this may be incomplete. Look again in a moment."
+                    : "The page has not changed yet. It may still be loading: this is the old page. Look again before you do anything else."
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+    }
+
+    /// 窗口在变（进出全屏时，最前面的会是一条过渡用的窄条）：等它定下来，最多 3 秒。
+    private func waitForWindow(_ subject: Subject) async {
+        let pid = subject.pid
+        var last: (id: Int, frame: CGRect)?
+        for turn in 0..<12 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let now = await Self.touching(pid) { WindowReader.frontFrame(pid: pid) }
+            let isStrip = now.map { $0.frame.height < 120 && $0.frame.width > 600 } ?? false
+            if turn > 0, !isStrip, now?.id == last?.id, now?.frame == last?.frame { return }
+            last = now
+        }
+    }
+
     private func record(_ label: String, _ subject: Subject, _ client: String) {
         actionLog.insert(LogEntry(client: client, app: subject.app, text: label), at: 0)
         if actionLog.count > 50 { actionLog.removeLast(actionLog.count - 50) }
@@ -557,22 +604,18 @@ extension AIGuideService {
 
     /// 记一笔，等界面变完，带上新的清单。
     private func finish(_ outcome: String, _ label: String, _ subject: Subject, _ client: String, _ generation: Int,
-                        opensMenu: Bool = false) async -> MCPToolResult {
+                        opensMenu: Bool = false, leaving: LeavingPage? = nil) async -> MCPToolResult {
         record(label, subject, client)
         // 许可只管眼前这一下：用掉了、或做了别的动作，都作废。
         if usedApproval || !opensMenu { approvals = [:] }
         GuideSession.shared.hideRing()
+        var note: String?
         do {
             try stillGoing(client, generation)
             GuideSession.shared.begin(client: client, app: subject.app)
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            // 点了链接、按了回车：等网页加载完再读，最多再等 4 秒。
-            let pid = subject.pid
-            for _ in 0..<13 {
-                guard await Self.touching(pid, { WindowReader.isLoading(pid: pid) }) else { break }
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                try stillGoing(client, generation)
-            }
+            await waitForWindow(subject)
+            // 点了链接、按了回车：等网页加载完再读。
+            note = try await waitForPage(subject, leaving: leaving, client, generation)
             try stillGoing(client, generation)
         } catch {
             return .error("\(outcome), but then: \((error as? Stop)?.message ?? "stopped")")
@@ -587,7 +630,7 @@ extension AIGuideService {
             try? await Task.sleep(nanoseconds: 600_000_000)
             text = await readText()
         }
-        return .text("\(outcome). \(text)")
+        return .text("\(outcome). " + (note.map { $0 + "\n" } ?? "") + text)
     }
 }
 
