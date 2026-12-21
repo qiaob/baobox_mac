@@ -171,6 +171,7 @@ targets:
   # - Core/Launcher：快速入口的命令模型与可搜索来源协议，别的模块实现它们（docs/launcher/TECH_DESIGN.md §2、§3）
   # - Core/MCP 的三个文件：本地 MCP 的请求闸门、协议版本与令牌解析、Codex 配置里那一段的增删
   #   （docs/ai-guide/DESIGN.md §5；同目录其余文件是监听与 HTTP 会话，不进来）
+  # - Modules/AIGuide/Logic：AI 指引的清单排版、参数解析、授权判断、气泡摆放（docs/ai-guide/DESIGN.md §5）
   # - Modules/Launcher/Logic：快速入口的纯逻辑：前缀解析，以后的匹配打分、排序、使用记录、计算引擎（docs/launcher/TECH_DESIGN.md §2）
   BaoboxTests:
     type: bundle.unit-test
@@ -209,6 +210,7 @@ targets:
       - path: Sources/Core/MCP/MCPRequestGate.swift
       - path: Sources/Core/MCP/MCPProtocol.swift
       - path: Sources/Core/MCP/CodexMCPBlock.swift
+      - path: Sources/Modules/AIGuide/Logic
       - path: Sources/Modules/NetCapture/Logic
       - path: Sources/Modules/NetCheck/Logic
       - path: Sources/Core/Launcher

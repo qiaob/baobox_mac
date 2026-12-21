@@ -41,13 +41,14 @@ Baobox 在本机开一个 MCP 服务。任何支持 MCP 的 AI（Claude Code、C
 
 | 参数 | 说明 |
 |---|---|
-| `target` | 元素编号；或 `{window, x, y, width, height}`（清单里没有的，按截图估） |
+| `element` | 元素编号 |
+| `window`、`x`、`y`、`width`、`height` | 清单里没有的，按截图估一个区域（和 `element` 二选一） |
 | `text` | 一句说明，最多 80 字 |
 | `detail` | 可选的第二行，最多 120 字 |
 | `step` | 可选的步骤号，显示在气泡左上角 |
 | `wait` | 默认 true：等用户点了圈住的地方再返回；false 立即返回 |
 
-返回值：`clicked` / `dismissed`（用户关了）/ `still_waiting` / `target_gone` / `offscreen`（没画，提示用户先滚动）。
+返回值：`clicked` / `dismissed`（用户关了）/ `still_waiting` / `target_gone` / `offscreen`（没画，提示用户先滚动）/ `not_visible`（窗口不在当前桌面）/ `replaced`（被新的标记或 `clear` 顶掉）。`clicked` 晚半秒返回，等界面变完。
 
 同一时刻只有一个标记，新的替换旧的。`wait` 一次最多等 45 秒，到点返回 `still_waiting`、标记留着，AI 用同样的参数再调就接着等，免得撞上客户端自己的工具超时。
 
@@ -71,9 +72,9 @@ Baobox 在本机开一个 MCP 服务。任何支持 MCP 的 AI（Claude Code、C
 `look` 会把窗口里的文字交给 AI，多半会发到云端，所以：
 
 1. **默认关**，在设置里打开。
-2. **每个客户端一个令牌**，请求头 `Authorization: Bearer …`，没有或不对就 401。令牌存钥匙串；写进客户端配置文件的那份是明文，设置里能重新生成。令牌同时用来认出是哪个 AI。
+2. **每个客户端一个令牌**，请求头 `Authorization: Bearer …`，没有或不对就 401。令牌存钥匙串；写进客户端配置文件的那份是明文；设置里「断开」就作废，再接入会换一个新的。令牌同时用来认出是哪个 AI。
 3. 只听 127.0.0.1，沿用网络抓包的 `MCPRequestGate`（带 Origin、Host 不对的拒绝）。
-4. **第一次看某个 App 要问用户**：「Claude Code 想看『备忘录』的窗口内容」→ 这次 / 一直允许 / 不允许。「这次」= 到 Baobox 退出为止。按「客户端 + App」记，设置里可撤销。没回应最多等 45 秒，返回 `waiting_for_permission`。
+4. **第一次看某个 App 要问用户**：「Claude Code 想看『备忘录』的窗口内容」→ 允许一小时 / 一直允许 / 不允许。（原先叫「这次」、管到 Baobox 退出；菜单栏 App 常常几天不退，名不副实，改成一小时。）按「客户端 + App」记，设置里可撤销。没回应最多等 45 秒，返回 `waiting_for_permission`。
 5. 不带 `app` 的 `look` 只给 App 名；窗口标题也算内容，允许过的 App 才给。
 6. 密码框只给名字，不给内容；其他输入框的内容截到 100 字。窗口里有密码框时不给截图。
 7. 日志不记窗口内容和说明文字。
@@ -85,10 +86,15 @@ Baobox 在本机开一个 MCP 服务。任何支持 MCP 的 AI（Claude Code、C
     Core/MCP/
       MCPHTTPServer.swift      从 CaptureMCPServer 抽出的监听与 HTTP 会话，支持异步工具、图片结果、令牌
       MCPRequestGate.swift     从 NetCapture/Logic/MCPFormat.swift 搬来
-      MCPClientRegistry.swift  注册进 Claude Code / Codex / Cursor（从 CaptureMCPServer 抽出，加请求头）
+      CodexMCPBlock.swift      改 Codex 的 config.toml：删主段连子段
+    Modules/ClaudeCode/
+      MCPClientRegistration.swift  注册进 Claude Code / Codex / Cursor（从 CaptureMCPServer 抽出，加请求头；要用两个助手的配置路径，所以不在 Core）
     Modules/AIGuide/
       AIGuideTool.swift        ToolModule：菜单、设置
-      AIGuideServer.swift      三个工具
+      AIGuideServer.swift      三个工具的声明、开关、端口
+      AIGuideService.swift     三个工具的实现、最近 8 次 look 的元素句柄、授权
+      AIGuideTokens.swift      每个客户端一个令牌（钥匙串 + 内存）
+      GuideConsentPanel.swift  「某 AI 想看某 App」的弹窗
       WindowReader.swift       扫元素（带名字、类型、状态）
       GuideOverlay.swift       描边窗 + 气泡窗 + 跟踪
       Logic/                   清单排版、编号、坐标换算、气泡摆放、授权判断（纯 Foundation，进 BaoboxTests）
@@ -102,7 +108,8 @@ Baobox 在本机开一个 MCP 服务。任何支持 MCP 的 AI（Claude Code、C
 ## 6. 设置与菜单
 
 设置页自上而下：开关一行；接入（Claude Code / Codex / Cursor 各一行「接入」按钮，外加「复制配置」给其他客户端）；允许看的 App 列表。
-菜单：「打开 / 关闭 AI 指引」「清除标记」。快捷键不设。
+接入或复制配置时，没打开的话一起打开。
+菜单：「允许 AI 在屏幕上指引」（打勾）、「清除屏幕上的标记」。快捷键不设。
 
 ## 7. 先验证，再往下做
 

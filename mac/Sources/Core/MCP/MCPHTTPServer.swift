@@ -7,6 +7,8 @@ import Network
 @MainActor
 class MCPHTTPServer: ObservableObject {
     @Published private(set) var isRunning = false
+    /// 上一次没起来（多半是端口被别的程序占了）。
+    @Published private(set) var failedToStart = false
     /// 此刻在听的端口（设置里的端口改了要关掉再打开才生效）。
     private(set) var listeningPort: UInt16?
 
@@ -90,11 +92,13 @@ class MCPHTTPServer: ObservableObject {
         switch state {
         case .ready:
             isRunning = true
+            failedToStart = false
         case .failed:
             // 起不来（端口被占）：这次开关显示关；记住的开关不改，下次启动再试。只有用户自己关掉才记成关。
             listener = nil
             listeningPort = nil
             isRunning = false
+            failedToStart = true
             stopping = changed
             changed.cancel()
         case .cancelled:
@@ -105,6 +109,7 @@ class MCPHTTPServer: ObservableObject {
     }
 
     func stop() {
+        failedToStart = false
         startWhenStopped = false
         if let listener {
             stopping = listener

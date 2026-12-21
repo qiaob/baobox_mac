@@ -53,6 +53,7 @@ No Dock icon (`LSUIElement`); everything lives in the menu bar.
 | [Window manager](docs/manual/en/window-manager.md) | ⌃⌥ family | Halves, quarters, maximize, center, across displays — 13 actions plus layout snapshots |
 | [Menu Bar](docs/manual/en/menubar.md) | unbound | Show or hide each menu-bar icon; hidden icons, and ones covered by the notch, open from the top of the Baobox menu |
 | [Keyboard clicking](docs/manual/en/keyboard-nav.md) | ⌘⇧Space | Two-letter labels on every clickable element; also keyboard scrolling |
+| [AI Guide](docs/manual/en/ai-guide.md) | — | Lets Claude Code, Codex or any MCP client circle what to click on your screen; you do the clicking |
 | [Meeting](docs/meeting/REQUIREMENTS.md) | unbound | Next-meeting countdown, one-click join, auto-detects meetings, local transcript, minutes and action items |
 | [Subtitles & Interpreting](docs/manual/en/live-translate.md) | unbound | Live captions and translation from the mic or system audio (21 languages), AI correction, spoken translation into a call; now part of Meeting |
 | [Selection assistant](docs/selection-translate/ASSISTANT.md) | unbound | Select text in any app → action bar: Translate, Learn, Polish, Rewrite, Natural English, Explain, Summarize |
@@ -484,7 +485,7 @@ mac/Sources/
 │   ├── Translation/            # shared translation engines: languages, Apple Translation / offline model
 │   ├── KeyCombo / Permissions / Geometry / L10n / QRCodeGenerator / TextRecognizer …
 ├── Modules/                # one directory per tool (Draw on Screen lives in Screenshot/)
-│   ├── Screenshot/  Clipboard/  WindowManager/  MenuBarManager/  KeyboardNav/
+│   ├── Screenshot/  Clipboard/  WindowManager/  MenuBarManager/  KeyboardNav/  AIGuide/
 │   ├── Caffeinate/  ClaudeCode/  AITools/  NetCapture/  LiveTranslate/  PhoneTransfer/
 │   ├── SelectionTranslate/  Meeting/  Dictation/  FocusHealth/  DesktopPet/
 ├── Settings/               # settings window (General / Shortcuts / AI / per tool / About)

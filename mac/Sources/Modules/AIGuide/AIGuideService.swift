@@ -1,0 +1,274 @@
+import AppKit
+import ApplicationServices
+
+/// 三个工具的实现（docs/ai-guide/DESIGN.md §2、§4）。主线程上调度，读窗口、截图在后台。
+/// 只看、只指：这里和它用到的代码都不合成鼠标 / 键盘事件，也不调用会触发动作的 AX 接口。
+@MainActor
+final class AIGuideService: ObservableObject {
+    static let shared = AIGuideService()
+
+    /// 哪个 AI 能看哪个 App；设置页显示。
+    @Published private(set) var grants: GuideGrants
+
+    private struct Snapshot {
+        let id: Int
+        let pid: pid_t
+        let bundleID: String
+        let appName: String
+        let windowID: Int
+        let items: [WindowReader.Item]
+    }
+
+    /// 最近几次 `look`，新的在后。
+    private var snapshots: [Snapshot] = []
+    private static let maxSnapshots = 8
+    /// 从随机数起：Baobox 重启后，AI 手里的旧编号不会碰巧指到新元素上。
+    private var nextSnapshot = Int.random(in: 1...899)
+
+    private init() {
+        let saved = UserDefaults.standard.data(forKey: AIGuideEnv.grantsKey)
+            .flatMap { try? JSONDecoder().decode([GuideGrants.Entry].self, from: $0) } ?? []
+        grants = GuideGrants(saved: saved)
+    }
+
+    /// 关掉功能：撤标记、撤授权弹窗、丢掉读过的内容。
+    func reset() {
+        GuideOverlay.shared.clear()
+        GuideConsentPanel.shared.cancelAll()
+        snapshots = []
+    }
+
+    func call(_ name: String, _ arguments: [String: Any], client: String) async -> MCPToolResult {
+        switch name {
+        case "look": return await look(LookArguments(arguments), client: client)
+        case "point":
+            do {
+                return await point(try PointArguments(arguments), client: client)
+            } catch let error as GuideArgumentError {
+                return .error(error.message)
+            } catch {
+                return .error("invalid arguments")
+            }
+        case "clear":
+            GuideOverlay.shared.clear()
+            return .text("cleared")
+        default:
+            return .error("unknown tool: \(name)")
+        }
+    }
+
+    // MARK: - 授权
+
+    func removeGrant(id: String) {
+        grants.remove(id: id)
+        saveGrants()
+    }
+
+    /// 断开一个客户端：令牌作废，它的授权全清掉。
+    func forget(client: String) {
+        AIGuideTokens.shared.revoke(client)
+        grants.removeAll(client: client)
+        saveGrants()
+    }
+
+    private func saveGrants() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(grants.saved), forKey: AIGuideEnv.grantsKey)
+    }
+
+    /// nil = 可以看；否则是给 AI 的回复。
+    private func requestAccess(client: String, app: NSRunningApplication, bundleID: String) async -> MCPToolResult? {
+        let name = Self.name(of: app)
+        switch grants.decision(client: client, bundleID: bundleID) {
+        case .allowed: return nil
+        case .denied:
+            return .error("The user does not allow you to look at \(name). They can change this in Baobox settings, AI Guide. Do not ask again.")
+        case .ask: break
+        }
+        let answer = await GuideConsentPanel.shared.ask(client: AIGuideClient.title(client), app: name, icon: app.icon,
+                                                        key: client + "\u{1F}" + bundleID, timeout: AIGuideEnv.maxWait) { [weak self] answer in
+            // 等的那一头可能已经超时走了，答案照样记下。
+            self?.grants.record(answer, client: client, bundleID: bundleID, appName: name)
+            self?.saveGrants()
+        }
+        switch answer {
+        case .hour, .always: return nil
+        case .never: return .error("The user declined to let you look at \(name). Do not ask again.")
+        case nil:
+            return .error("waiting_for_permission: the user has not answered yet. Tell them Baobox is asking whether you may look at \(name), then call look again.")
+        }
+    }
+
+    // MARK: - look
+
+    private func look(_ arguments: LookArguments, client: String) async -> MCPToolResult {
+        guard Permissions.hasAccessibility else {
+            return .error("Baobox has no \(Permissions.accessibilityName) permission, so it cannot read windows. Ask the user to turn it on in Baobox settings, AI Guide.")
+        }
+        guard let wanted = arguments.app else { return await listApps(client: client) }
+        let app: NSRunningApplication
+        switch Self.resolve(wanted) {
+        case .success(let found): app = found
+        case .failure(let error): return .error(error.message)
+        }
+        let bundleID = app.bundleIdentifier ?? Self.name(of: app)
+        if let refusal = await requestAccess(client: client, app: app, bundleID: bundleID) { return refusal }
+
+        let pid = app.processIdentifier
+        let name = Self.name(of: app)
+        let result = await Self.inBackground { Result { try WindowReader.scan(pid: pid, windowID: arguments.window) } }
+        let scan: WindowReader.Scan
+        switch result {
+        case .success(let value): scan = value
+        case .failure(WindowReader.Failure.noWindow):
+            return .error(arguments.window == nil
+                ? "\(name) has no window on the current desktop. Ask the user to open it or bring it to the front, then look again."
+                : "Window \(arguments.window ?? 0) of \(name) is not on screen. Call look without window.")
+        case .failure:
+            return .error("\(name) does not expose its window to accessibility, so there is nothing to read.")
+        }
+
+        let id = nextSnapshot
+        nextSnapshot += 1
+        snapshots.append(Snapshot(id: id, pid: pid, bundleID: bundleID, appName: name, windowID: scan.window.id, items: scan.items))
+        if snapshots.count > Self.maxSnapshots { snapshots.removeFirst(snapshots.count - Self.maxSnapshots) }
+
+        var text = GuideText.Snapshot(id: id, app: name, bundleID: bundleID, windowID: scan.window.id, windowTitle: scan.title,
+                                      windowFrame: scan.window.frame, elements: scan.items.map(\.element), menus: scan.menus)
+        text.truncated = scan.truncated
+        text.otherWindows = scan.otherWindows
+        text.query = arguments.query
+
+        var image: Data?
+        if arguments.screenshot {
+            if scan.hasSecureField {
+                text.notes.append("No screenshot: the window has a password field.")
+            } else if let shot = await Self.screenshot(windowID: scan.window.id, size: scan.window.frame.size) {
+                image = shot.data
+                let factor = shot.pointsPerPixel
+                text.notes.append(factor == 1 ? "The screenshot is 1 pixel per point, so its pixel positions are the coordinates point expects."
+                    : "The screenshot is scaled down: multiply its pixel positions by \(String(format: "%.3f", factor)) to get points.")
+            } else {
+                text.notes.append("No screenshot: Baobox could not capture the window (it may lack the \(Permissions.screenRecordingName) permission).")
+            }
+        }
+        let reply = MCPToolResult.text(GuideText.list(text))
+        return image.map { reply.appendingImage($0, mimeType: "image/jpeg") } ?? reply
+    }
+
+    private func listApps(client: String) async -> MCPToolResult {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let apps = Dictionary(NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen: [pid_t] = []
+        for window in WindowReader.screenWindows() where window.layer == 0 && window.pid != own && window.frame.width >= 100
+            && window.frame.height >= 60 && !seen.contains(window.pid) && apps[window.pid]?.activationPolicy == .regular {
+            seen.append(window.pid)
+        }
+        // 标题也算内容：没允许过的 App 只给名字。
+        let allowed = seen.filter { pid in
+            apps[pid].map { grants.decision(client: client, bundleID: $0.bundleIdentifier ?? Self.name(of: $0)) == .allowed } ?? false
+        }
+        let titles = await Self.inBackground { Dictionary(uniqueKeysWithValues: allowed.map { ($0, WindowReader.titles(pid: $0)) }) }
+        var lines = ["Apps with a window on the current desktop, front to back:"]
+        for pid in seen {
+            guard let app = apps[pid] else { continue }
+            var line = "\(GuideText.oneLine(Self.name(of: app), limit: 60)) (\(app.bundleIdentifier ?? "no bundle id"))"
+            if let windows = titles[pid], !windows.isEmpty {
+                line += ": " + windows.map { "window \($0.id)" + ($0.title.map { " \"\($0)\"" } ?? "") }.joined(separator: ", ")
+            }
+            lines.append(line)
+        }
+        if seen.isEmpty { lines.append("none") }
+        return .text(lines.joined(separator: "\n"))
+    }
+
+    private static func name(of app: NSRunningApplication) -> String {
+        app.localizedName ?? app.bundleIdentifier ?? "\(app.processIdentifier)"
+    }
+
+    /// 按 bundle id、显示名、App 文件名找（系统是中文时「Notes」也要找得到「备忘录」）；都不完全相同再看包含。
+    private static func resolve(_ wanted: String) -> Result<NSRunningApplication, GuideArgumentError> {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let key = wanted.lowercased().replacingOccurrences(of: ".app", with: "", options: [.anchored, .backwards])
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != own && $0.activationPolicy != .prohibited }
+        func names(_ app: NSRunningApplication) -> [String] {
+            [app.bundleIdentifier, app.localizedName, app.bundleURL?.deletingPathExtension().lastPathComponent].compactMap { $0?.lowercased() }
+        }
+        let exact = apps.filter { names($0).contains(key) }
+        // 同名的（同一个 App 开了两份、辅助进程）先要有 Dock 图标的。
+        if let match = exact.first(where: { $0.activationPolicy == .regular }) ?? exact.first { return .success(match) }
+        let partial = apps.filter { app in app.activationPolicy == .regular && names(app).contains { $0.contains(key) } }
+        if partial.count == 1 { return .success(partial[0]) }
+        if partial.isEmpty {
+            return .failure(GuideArgumentError(message: "No running app matches \"\(GuideText.oneLine(wanted, limit: 60))\". Call look without app to see what is open; if it is not running, ask the user to open it."))
+        }
+        return .failure(GuideArgumentError(message: "Several apps match: " + partial.map { "\(name(of: $0)) (\($0.bundleIdentifier ?? "?"))" }.joined(separator: ", ")))
+    }
+
+    /// 截窗口，缩到一点一像素，JPEG。
+    private static func screenshot(windowID: Int, size: CGSize) async -> (data: Data, pointsPerPixel: CGFloat)? {
+        guard Permissions.hasScreenRecording, let id = CGWindowID(exactly: windowID),
+              let image = try? await CaptureEngine.capture(.window(id)) else { return nil }
+        let target = GuideGeometry.imageSize(window: size)
+        return await inBackground { () -> (data: Data, pointsPerPixel: CGFloat)? in
+            guard let context = CGContext(data: nil, width: Int(target.size.width), height: Int(target.size.height), bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.interpolationQuality = .high
+            // 窗口圆角外是透明的，垫白。
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context.fill(CGRect(origin: .zero, size: target.size))
+            context.draw(image, in: CGRect(origin: .zero, size: target.size))
+            guard let scaled = context.makeImage(),
+                  let data = NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.75])
+            else { return nil }
+            return (data, target.pointsPerPixel)
+        }
+    }
+
+    // MARK: - point
+
+    private func point(_ arguments: PointArguments, client: String) async -> MCPToolResult {
+        guard Permissions.hasAccessibility else { return .error("Baobox has no \(Permissions.accessibilityName) permission.") }
+        let snapshot: Snapshot
+        let source: GuideOverlay.Source
+        switch arguments.target {
+        case .element(let id):
+            guard let found = snapshots.first(where: { $0.id == id.snapshot }) else {
+                return .error("\(id.text) belongs to a snapshot that is gone. Call look again and use the new ids.")
+            }
+            guard found.items.indices.contains(id.index - 1) else { return .error("There is no element \(id.text).") }
+            snapshot = found
+            let item = found.items[id.index - 1]
+            source = .element(item.handle, place: item.element.place, clip: item.clip)
+        case .area(let window, let rect):
+            guard let found = snapshots.last(where: { $0.windowID == window }) else {
+                return .error("Call look on window \(window) first.")
+            }
+            snapshot = found
+            source = .area(rect)
+        }
+        guard grants.decision(client: client, bundleID: snapshot.bundleID) == .allowed else {
+            return .error("You may not look at \(snapshot.appName). Call look first to ask the user.")
+        }
+
+        let marker = GuideOverlay.Marker(client: client, clientTitle: AIGuideClient.title(client), pid: snapshot.pid, appName: snapshot.appName,
+                                         windowID: snapshot.windowID, source: source, arguments: arguments)
+        let outcome = await GuideOverlay.shared.show(marker, wait: arguments.wait, timeout: AIGuideEnv.maxWait)
+        switch outcome {
+        case .shown: return .text("shown")
+        case .clicked: return .text("clicked: the user clicked the target. The window may have changed, so look again before the next step.")
+        case .dismissed: return .text("dismissed: the user closed the pointer. Ask what they want before pointing again.")
+        case .stillWaiting: return .text("still_waiting: the ring is still on screen. Call point again with the same arguments to keep waiting.")
+        case .replaced: return .text("replaced: another point or clear took over.")
+        case .targetGone: return .error("target_gone: the element is no longer there. Call look again.")
+        case .offscreen: return .error("offscreen: nothing was drawn because the element is scrolled out of view. Tell the user which way to scroll, then look again.")
+        case .notVisible: return .error("not_visible: the window is not on the current desktop. Ask the user to bring \(snapshot.appName) to the front, then look again.")
+        }
+    }
+
+    private nonisolated static func inBackground<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+        }
+    }
+}

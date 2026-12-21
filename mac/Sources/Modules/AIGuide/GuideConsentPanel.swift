@@ -1,0 +1,152 @@
+import AppKit
+import SwiftUI
+
+/// 「Claude Code 想看『备忘录』的窗口」（docs/ai-guide/DESIGN.md §4）。
+/// 不抢焦点、不接键盘（免得正在打字时一个回车就同意了），一次只问一件，后来的排队。
+@MainActor
+final class GuideConsentPanel {
+    static let shared = GuideConsentPanel()
+
+    typealias Answer = GuideGrants.Answer
+
+    @MainActor
+    private final class Request {
+        let key: String
+        let client: String
+        let app: String
+        let icon: NSImage?
+        let onAnswer: (Answer) -> Void
+        var waiters: [UUID: CheckedContinuation<Answer?, Never>] = [:]
+        /// 没人答的话到这时收起。
+        var deadline = Date().addingTimeInterval(GuideConsentPanel.lifetime)
+
+        init(key: String, client: String, app: String, icon: NSImage?, onAnswer: @escaping (Answer) -> Void) {
+            self.key = key
+            self.client = client
+            self.app = app
+            self.icon = icon
+            self.onAnswer = onAnswer
+        }
+    }
+
+    private static let lifetime: TimeInterval = 120
+    private var queue: [Request] = []
+    private var panel: NSPanel?
+
+    private init() {}
+
+    /// nil = 到 `timeout` 还没答；弹窗留着，答案由 `onAnswer` 记下。
+    func ask(client: String, app: String, icon: NSImage?, key: String, timeout: TimeInterval,
+             onAnswer: @escaping (Answer) -> Void) async -> Answer? {
+        let request: Request
+        if let waiting = queue.first(where: { $0.key == key }) {
+            request = waiting
+            request.deadline = Date().addingTimeInterval(Self.lifetime)
+        } else {
+            request = Request(key: key, client: client, app: app, icon: icon, onAnswer: onAnswer)
+            queue.append(request)
+            if queue.count == 1 { present(request) }
+        }
+        return await withCheckedContinuation { continuation in
+            let id = UUID()
+            request.waiters[id] = continuation
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                MainActor.assumeIsolated {
+                    request.waiters.removeValue(forKey: id)?.resume(returning: nil)
+                }
+            }
+            expireLater(request)
+        }
+    }
+
+    func cancelAll() {
+        let all = queue
+        queue = []
+        close()
+        for request in all { resolve(request, nil) }
+    }
+
+    private func expireLater(_ request: Request) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lifetime + 0.5) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.queue.contains(where: { $0 === request }), Date() >= request.deadline else { return }
+                self.finish(request, nil)
+            }
+        }
+    }
+
+    private func finish(_ request: Request, _ answer: Answer?) {
+        guard queue.contains(where: { $0 === request }) else { return }
+        let wasFront = queue.first === request
+        queue.removeAll { $0 === request }
+        if let answer { request.onAnswer(answer) }
+        resolve(request, answer)
+        guard wasFront else { return }
+        close()
+        if let next = queue.first { present(next) }
+    }
+
+    private func resolve(_ request: Request, _ answer: Answer?) {
+        let waiters = request.waiters.values
+        request.waiters = [:]
+        waiters.forEach { $0.resume(returning: answer) }
+    }
+
+    private func close() {
+        panel?.close()
+        panel = nil
+    }
+
+    private func present(_ request: Request) {
+        let host = GuideHostingView(rootView: GuideConsentView(client: request.client, app: request.app, icon: request.icon) { [weak self] answer in
+            self?.finish(request, answer)
+        })
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = host
+        let size = host.fittingSize
+        let mouse = NSEvent.mouseLocation
+        let visible = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame ?? .zero
+        // 屏幕上方居中。
+        panel.setFrame(NSRect(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 24).rounded(),
+                              width: size.width, height: size.height), display: true)
+        panel.orderFrontRegardless()
+        self.panel = panel
+    }
+}
+
+struct GuideConsentView: View {
+    let client: String
+    let app: String
+    let icon: NSImage?
+    let answer: (GuideGrants.Answer) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                if let icon { Image(nsImage: icon).resizable().frame(width: 40, height: 40) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: L("aiguide.consent.title \(client) \(app)")).font(.system(size: 14, weight: .semibold))
+                    Text("aiguide.consent.detail").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button("aiguide.consent.never") { answer(.never) }
+                Spacer()
+                Button("aiguide.consent.hour") { answer(.hour) }
+                Button("aiguide.consent.always") { answer(.always) }
+            }
+        }
+        .padding(16)
+        .frame(width: 380)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: .separatorColor)))
+    }
+}

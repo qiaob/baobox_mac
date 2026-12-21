@@ -1,0 +1,40 @@
+# AI Guide
+
+[简体中文](../ai-guide.md) · English
+
+Menu bar → **AI Guide**. Off by default, no shortcut.
+
+When you don't know your way around an app, let an AI **circle what to click** right on your screen. It can read which
+buttons a window has, draws a ring and writes one line; you do the clicking, then it points at the next step.
+It **cannot** click, type or scroll for you.
+
+Any AI that supports MCP over HTTP can use it: Claude Code, Codex and Cursor connect with one button, others with a
+copied config.
+
+## How to use it
+
+1. Settings → AI Guide: press **Connect** next to the AI you use (this also turns the feature on)
+2. Restart that AI's session
+3. Ask it: “How do I export a PDF in Notes? Show me on screen.”
+4. The first time it looks at an app you are asked: **Don't Allow / Allow for 1 Hour / Always Allow**
+5. Click where the ring is. To stop, press the ✕ in the bubble or **esc**
+
+If the window is covered, no ring is drawn and the bubble asks you to switch to it; if the target is scrolled out of
+view, it asks you to scroll back.
+
+## Permissions
+
+- **Accessibility** (called “Device Control and Data Access” on newer systems): needed to read the buttons in a window
+- **Screen Recording**: only used when an AI asks for a screenshot; optional
+
+## Privacy
+
+- The text in the window goes to the AI, usually to its cloud service. That is why each AI needs your consent for each
+  app; you can remove it in Settings at any time
+- Password fields are never read, and no screenshot is given while a window has one
+- Only AIs on this Mac that you connected can use it; **Disconnect** makes their token invalid at once
+
+## If it doesn't connect
+
+- Restart the session after connecting
+- If Settings says the port is in use, quit the program using it, then turn the switch on again

@@ -18,6 +18,17 @@ struct MCPClientRegistration {
             case .cursor: return "Cursor"
             }
         }
+
+        /// 这台机器上有它的配置目录。查磁盘，后台线程调。
+        var isInstalled: Bool {
+            switch self {
+            case .claudeCode: return ClaudeEnv.isInstalled
+            case .codex: return CodexEnv.isInstalled
+            case .cursor:
+                return FileManager.default.fileExists(
+                    atPath: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cursor").path)
+            }
+        }
     }
 
     /// 配置里的服务器名。

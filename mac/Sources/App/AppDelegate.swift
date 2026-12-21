@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registry.register(CodingAssistantsTool())
         registry.register(NetworkToolsModule())
         registry.register(KeyboardNavTool())
+        registry.register(AIGuideTool())
         // 会议也是字幕与同传的入口：实时翻译的独立入口已删（#106），菜单、设置、快捷键都在会议里。
         // 会议经 MeetingEngine 协议驱动字幕与同传的引擎，两边只在下面的 `AppDelegate.meetingEngine` 接上。
         registry.register(MeetingTool())
