@@ -35,6 +35,17 @@ enum GuideActionPolicy {
             : .forbidden("This is not a text field. Click it first, look again and use the field.")
     }
 
+    /// 光标在哪儿看不准：不是认得的输入框，也不是明摆着不能打字的东西（邮件正文、自己画的编辑区）。
+    /// 打字走粘贴，落空了也不会触发快捷键，所以让它试，由 AI 核对。
+    static func maybeText(role: String, secure: Bool) -> Bool {
+        !secure && !TextInsertionPolicy.textRoles.contains(role) && !notTextRoles.contains(role)
+    }
+
+    private static let notTextRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXMenuBarItem", "AXMenu", "AXLink", "AXImage",
+        "AXSlider", "AXTable", "AXOutline", "AXList", "AXBrowser", "AXRow", "AXCell", "AXTabGroup", "AXToolbar",
+    ]
+
     /// 回车就发出去的 App。
     private static let sendsOnReturn: Set<String> = [
         "com.tinyspeck.slackmacgap", "com.alibaba.dingtalkmac", "com.tencent.xinwechat", "com.tencent.weworkmac", "com.tencent.qq", "com.apple.mobilesms",

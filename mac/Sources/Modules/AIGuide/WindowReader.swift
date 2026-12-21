@@ -209,7 +209,7 @@ enum WindowReader {
         }
 
         /// 返回子树里的文字，给没有名字的按钮当名字。
-        private mutating func visit(_ handle: AXUIElement, depth: Int, clip: CGRect, inMenu: Bool, inWeb: Bool, insideControl: Bool) -> [String] {
+        private mutating func visit(_ handle: AXUIElement, depth: Int, clip: CGRect, inMenu: Bool, inWeb: Bool, insideControl: Bool, spoken: String = "") -> [String] {
             guard depth <= WindowReader.maxDepth, nodes < WindowReader.maxNodes, items.count < WindowReader.maxElements, Date() < deadline else {
                 truncated = true
                 return []
@@ -233,21 +233,24 @@ enum WindowReader {
             }
 
             let isText = node.role == "AXStaticText"
-            let isControl = WindowReader.controlRoles.contains(node.role)
+            let isRealControl = WindowReader.controlRoles.contains(node.role)
+            let isControl = isRealControl
                 || (WindowReader.maybeControlRoles.contains(node.role) && node.name != nil && WindowReader.canPress(handle))
             // 先占住位置，保证父在前子在后（名字可能要等子树走完才知道）。
             let slot = items.count
             var texts: [String] = []
             for child in children(of: node, handle, depth: depth, inWeb: inWeb) {
                 let found = visit(child, depth: depth + 1, clip: clip, inMenu: inMenu, inWeb: inWeb,
-                                  insideControl: insideControl || isControl)
+                                  // 能点的行、区域里可能装着一大片（Slack 的分组标题里是整组频道）：只有按钮、链接这类才把里面的字收走，
+                                  // 别的只略过它名字里已经有的。
+                                  insideControl: insideControl || isRealControl, spoken: isControl && !isRealControl ? node.name ?? "" : spoken)
                 if texts.count < 4 { texts += found }
             }
             if isText {
                 let text = node.name ?? node.value
                 // 名字和内容可能是两回事：计算器的显示屏名字叫「编辑字段」，数字在内容里。
                 let value = node.value == text ? nil : node.value
-                if !insideControl, let text { add(node, handle, name: text, value: value, clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot) }
+                if !insideControl, let text, !spoken.contains(text) { add(node, handle, name: text, value: value, clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot) }
                 return text.map { [$0] } ?? []
             }
             if isControl {
@@ -263,8 +266,10 @@ enum WindowReader {
         /// 列表的一行只有几段字（一封邮件的发件人、时间、标题、摘要）：合成一条，点哪都是选中这一行。
         /// 带过滤词时不合：只剩对得上的那几段，名字就和重新读的对不上了。
         private mutating func mergeRow(_ row: Node, _ handle: AXUIElement, from slot: Int, clip: CGRect, inMenu: Bool) {
-            guard slot < items.count, items[slot...].allSatisfy({ $0.element.role == "AXStaticText" }) else { return }
-            let texts = items[slot...].compactMap(\.element.name)
+            // 第一格可能是能改名的输入框（访达的文件名），文件名在它的内容里。
+            guard slot < items.count, items[slot].element.role == "AXStaticText" || items[slot].element.role == "AXTextField",
+                  items[(slot + 1)...].allSatisfy({ $0.element.role == "AXStaticText" }) else { return }
+            let texts = items[slot...].compactMap { $0.element.role == "AXTextField" ? $0.element.value ?? $0.element.name : $0.element.name }
             guard let first = texts.first else { return }
             items.removeSubrange(slot...)
             let rest = (row.selected ? ["selected"] : []) + texts.dropFirst()

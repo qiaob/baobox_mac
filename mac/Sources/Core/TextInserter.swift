@@ -15,6 +15,8 @@ enum TextInserter {
         case auto
         /// 一律借剪贴板粘贴（某些 App 直接写入表现不对时用）。
         case alwaysPaste
+        /// 不看焦点是什么，直接粘贴（调用方已经看过，认不准）。
+        case forcePaste
     }
 
     enum Result: Equatable {
@@ -61,7 +63,7 @@ enum TextInserter {
             return insertIntoOwnWindow(text) ? .ax : fail(.noTextFocus)
         }
 
-        let pasteOnly = TextInsertionPolicy.isPasteOnly(bundleID: app.bundleIdentifier, appURL: app.bundleURL)
+        let pasteOnly = mode == .forcePaste || TextInsertionPolicy.isPasteOnly(bundleID: app.bundleIdentifier, appURL: app.bundleURL)
         let probe = pasteOnly ? nil : focusProbe(of: app)
         let route = TextInsertionPolicy.route(pasteOnly: pasteOnly,
                                               browser: TextInsertionPolicy.isBrowser(bundleID: app.bundleIdentifier),

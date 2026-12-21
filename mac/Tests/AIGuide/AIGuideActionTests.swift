@@ -32,6 +32,10 @@ final class AIGuideActionTests: XCTestCase {
         }
         XCTAssertEqual(GuideActionPolicy.type(role: "AXTextField", secure: false), .allowed)
         guard case .forbidden = GuideActionPolicy.type(role: "AXButton", secure: false) else { return XCTFail("not a field") }
+        // 邮件正文这类认不准的让它试；按钮、列表、密码框不行。
+        for role in ["AXWebArea", "AXGroup", ""] { XCTAssertTrue(GuideActionPolicy.maybeText(role: role, secure: false), role) }
+        for role in ["AXButton", "AXTable", "AXTextField"] { XCTAssertFalse(GuideActionPolicy.maybeText(role: role, secure: false), role) }
+        XCTAssertFalse(GuideActionPolicy.maybeText(role: "AXGroup", secure: true))
     }
 
     func testPress() throws {

@@ -137,6 +137,7 @@ extension AIGuideService {
             try await check(verdict, label, subject, client, generation)
         }
         let subject: Subject
+        var isUnsure = false
         switch arguments.target {
         case .element(let id):
             subject = try self.subject(of: id, client)
@@ -153,13 +154,16 @@ extension AIGuideService {
             try await checkFrontWindow(subject, client)
             try await checkPage(subject)
             let pid = subject.pid
-            guard let field = await Self.touching(pid, { WindowReader.focusedField(pid: pid) }) else {
-                throw Self.stop("The cursor is not in a text field. Click one first, or give element.")
+            let field = await Self.touching(pid) { WindowReader.focusedField(pid: pid) } ?? (role: "", secure: false)
+            isUnsure = GuideActionPolicy.maybeText(role: field.role, secure: field.secure)
+            Self.pageLog.notice("typing at the cursor: role \(field.role, privacy: .public), unsure \(isUnsure)")
+            if !isUnsure {
+                try await check(GuideActionPolicy.type(role: field.role, secure: field.secure), label, subject, client, generation)
             }
-            try await check(GuideActionPolicy.type(role: field.role, secure: field.secure), label, subject, client, generation)
         }
         try ready(subject, client, generation)
-        try await enterText(arguments, subject, client, generation)
+        try await enterText(arguments, subject, client, generation, force: isUnsure)
+        let unsure = isUnsure ? ". Baobox could not tell whether the cursor is in a text field: check that the text is there (read_picture=true if it is not listed)" : ""
         var leaving: LeavingPage?
         if arguments.enter {
             do { try ready(subject, client, generation) } catch let stop as Stop {
@@ -173,7 +177,7 @@ extension AIGuideService {
             leaving = await leavingPage(subject)
             await Self.touching(pid) { GuideInput.press(key, pid: pid) }
         }
-        return await finish(arguments.enter ? "typed and pressed return" : "typed", label, subject, client, generation, leaving: leaving)
+        return await finish((arguments.enter ? "typed and pressed return" : "typed") + unsure, label, subject, client, generation, leaving: leaving)
     }
 
     /// 圈住输入框，把光标放进去，读回确认。
@@ -202,7 +206,7 @@ extension AIGuideService {
     }
 
     /// 光标已经在位，写进去。
-    private func enterText(_ arguments: TypeArguments, _ subject: Subject, _ client: String, _ generation: Int) async throws {
+    private func enterText(_ arguments: TypeArguments, _ subject: Subject, _ client: String, _ generation: Int, force: Bool) async throws {
         let pid = subject.pid
         if arguments.replace {
             // 已经是这段字了：再写一遍，有的输入框会变成两份。
@@ -216,7 +220,7 @@ extension AIGuideService {
         guard !IsSecureEventInputEnabled() else { throw Self.stop("A password field is active somewhere. Baobox does not type now.") }
         let result = await TextInserter.insert(arguments.text, into: NSRunningApplication(processIdentifier: pid),
                                                // 直接改输入框的值，App 不当是用户打的（浏览器地址栏改完按回车不跳转）：一律粘贴。
-                                               mode: .alwaysPaste, copyOnFailure: false,
+                                               mode: force ? .forcePaste : .alwaysPaste, copyOnFailure: false,
                                                checkKeyboardBeforePaste: true) { [weak self] in
             (try? self?.ready(subject, client, generation)) != nil
         }
