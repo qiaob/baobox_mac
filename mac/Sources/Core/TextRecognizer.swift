@@ -83,6 +83,28 @@ enum TextRecognizer {
         return Result(text: text, barcodes: codes)
     }
 
+    /// 一段字和它在图里的位置（归一化，原点左上）。
+    struct Piece {
+        let text: String
+        let box: CGRect
+    }
+
+    /// 只认字、不拼版面，从上到下、从左到右（AI 指引把画面上的字连同位置交给 AI）。
+    /// 不做语言纠错：游戏、图表里多是单个数字。
+    static func pieces(_ image: CGImage, languages: [String]) -> [Piece] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        if !languages.isEmpty { request.recognitionLanguages = languages }
+        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else { return [] }
+        return (request.results ?? []).compactMap { observation -> Piece? in
+            guard let text = observation.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+            let box = observation.boundingBox
+            return Piece(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
+        }
+        .sorted { abs($0.box.midY - $1.box.midY) > min($0.box.height, $1.box.height) / 2 ? $0.box.midY < $1.box.midY : $0.box.minX < $1.box.minX }
+    }
+
     // MARK: - 版面还原
 
     /// Vision 给的是一堆带 `boundingBox`（归一化、原点左下）的碎片，直接首尾相连会糊成一行。

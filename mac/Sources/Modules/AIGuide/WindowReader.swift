@@ -42,6 +42,8 @@ enum WindowReader {
         /// 能不能截图：有密码框、没找完、或分不清是哪扇窗时不给。
         let screenshot: ScreenshotAnswer
         let otherWindows: [(id: Int, title: String?)]
+        /// 全屏时拆出去的工具栏有多高：截图里没有它，窗口坐标从它的顶上算起。
+        var toolbarHeight: CGFloat = 0
     }
 
     enum ScreenshotAnswer { case allowed, passwordField, unsure }
@@ -69,6 +71,13 @@ enum WindowReader {
         }
     }
 
+    /// 屏幕上的这扇窗；全屏时拆出去的工具栏并进来。
+    static func window(_ id: Int, in windows: [ScreenWindow]) -> ScreenWindow? {
+        guard let main = windows.first(where: { $0.id == id }) else { return nil }
+        guard let strip = windows.first(where: { $0.pid == main.pid && $0.layer == 0 && GuideGeometry.isToolbar($0.frame, of: main.frame) }) else { return main }
+        return ScreenWindow(id: main.id, pid: main.pid, layer: main.layer, frame: main.frame.union(strip.frame), name: main.name)
+    }
+
     /// 这个 App 能读的窗口（普通层级、不太小），前到后，配上 AX 句柄。
     private static func readableWindows(pid: pid_t, app: AXUIElement) -> [(window: ScreenWindow, handle: AXUIElement, sure: Bool)] {
         var handles = elements(copy(app, kAXWindowsAttribute))
@@ -78,13 +87,15 @@ enum WindowReader {
         }
         // 两扇窗口可能一样大、叠在一起（都最大化）：用过的句柄不再用，先按标题认。
         var framed = handles.compactMap { handle in frame(of: handle).map { (handle, $0) } }
-        return screenWindows().filter { $0.pid == pid && $0.layer == 0 && $0.frame.width >= 100 && $0.frame.height >= 60 }
+        let all = screenWindows().filter { $0.pid == pid && $0.layer == 0 && $0.frame.width >= 100 }
+        // 拆出去的工具栏不单独算一扇：它的东西在主窗口里也读得到。
+        return all.filter { window in window.frame.height >= 60 && !all.contains { GuideGeometry.isToolbar(window.frame, of: $0.frame) } }
             .compactMap { window in
                 let same = framed.indices.filter { nearlyEqual(framed[$0].1, window.frame) }
                 guard let first = same.first else { return nil }
                 let titled = same.count < 2 ? [] : same.filter { window.name != nil && string(copy(framed[$0].0, kAXTitleAttribute)) == window.name }
                 let pick = titled.first ?? first
-                return (window, framed.remove(at: pick).0, same.count < 2 || titled.count == 1)
+                return (self.window(window.id, in: all) ?? window, framed.remove(at: pick).0, same.count < 2 || titled.count == 1)
             }
     }
 
@@ -133,7 +144,8 @@ enum WindowReader {
         return Scan(window: chosen.window, title: string(copy(chosen.handle, kAXTitleAttribute)), items: walker.items, menus: menus,
                     truncated: walker.truncated, screenshot: answer,
                     otherWindows: windows.filter { $0.window.id != chosen.window.id }
-                        .map { ($0.window.id, string(copy($0.handle, kAXTitleAttribute))) })
+                        .map { ($0.window.id, string(copy($0.handle, kAXTitleAttribute))) },
+                    toolbarHeight: screenWindows().first { $0.id == chosen.window.id }.map { $0.frame.minY - chosen.window.frame.minY } ?? 0)
     }
 
     /// 只找密码框，别的都不看，所以能走得比清单远得多。没走完、或有元素没回话 = 说不准。
@@ -167,6 +179,8 @@ enum WindowReader {
         var webAreas = 0
         var truncated = false
         var hasSecureField = false
+        /// 有的 App 把同一个按钮报两遍（Brave 全屏时的工具栏）。
+        private var listed: Set<String> = []
 
         init(window: CGRect, query: String) {
             self.window = window
@@ -227,7 +241,8 @@ enum WindowReader {
 
         private mutating func add(_ node: Node, _ handle: AXUIElement, name: String?, value: String?, clip: CGRect, inMenu: Bool, inWeb: Bool,
                                   at slot: Int) {
-            guard let frame = node.frame, frame.width > 1, frame.height > 1 else { return }
+            guard let frame = node.frame, frame.width > 1, frame.height > 1,
+                  listed.insert("\(node.role)|\(name ?? "")|\(frame)").inserted else { return }
             if inMenu, node.role == "AXMenuItem", name == nil { return } // 分隔线
             found += 1
             guard GuideText.matches(name: name, value: value, query) else { return }
@@ -344,6 +359,12 @@ enum WindowReader {
 
     static func focusedTitle(pid: pid_t) -> String? {
         element(copy(application(pid), kAXFocusedWindowAttribute)).flatMap { string(copy($0, kAXTitleAttribute)) }
+    }
+
+    /// 键盘焦点所在的元素：类型、是不是密码框。
+    static func focusedField(pid: pid_t) -> (role: String, secure: Bool)? {
+        guard let focused = element(copy(application(pid), kAXFocusedUIElementAttribute)) else { return nil }
+        return (string(copy(focused, kAXRoleAttribute)) ?? "", string(copy(focused, kAXSubroleAttribute)) == (kAXSecureTextFieldSubrole as String))
     }
 
     static func focusIsSecure(pid: pid_t) -> Bool {

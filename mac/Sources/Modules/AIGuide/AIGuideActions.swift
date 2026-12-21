@@ -91,11 +91,46 @@ extension AIGuideService {
     }
 
     private func type(_ arguments: TypeArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
-        let subject = try subject(of: arguments.element, client)
-        try await permit(subject, client, generation)
-        let element = try await liveElement(subject)
-        let label = L("aiguide.log.type \(arguments.text.count)")
-        try await check(GuideActionPolicy.type(role: element.role, secure: element.secure), label, subject, client, generation)
+        let label = arguments.enter ? L("aiguide.log.typeEnter \(arguments.text.count)") : L("aiguide.log.type \(arguments.text.count)")
+        /// 打完要按回车的，和 `press` 按回车同一个规矩；先问再打。
+        func checkEnter(_ subject: Subject) async throws {
+            guard arguments.enter else { return }
+            let verdict = GuideActionPolicy.press(try GuideKey(parsing: "return"), inPassword: false, bundleID: subject.bundleID)
+            try await check(verdict, label, subject, client, generation)
+        }
+        let subject: Subject
+        switch arguments.target {
+        case .element(let id):
+            subject = try self.subject(of: id, client)
+            try await permit(subject, client, generation)
+            let element = try await liveElement(subject)
+            try await check(GuideActionPolicy.type(role: element.role, secure: element.secure), label, subject, client, generation)
+            try await checkEnter(subject)
+            try await putCursor(in: subject, client, generation)
+        case .cursor(let app):
+            subject = try appSubject(app)
+            try await permit(subject, client, generation)
+            try await checkEnter(subject)
+            try await bringForward(subject, client, generation)
+            try await checkPage(subject)
+            let pid = subject.pid
+            guard let field = await Self.touching(pid, { WindowReader.focusedField(pid: pid) }) else {
+                throw Self.stop("The cursor is not in a text field. Click one first, or give element.")
+            }
+            try await check(GuideActionPolicy.type(role: field.role, secure: field.secure), label, subject, client, generation)
+        }
+        try ready(subject, client, generation)
+        try await enterText(arguments, subject, client, generation)
+        if arguments.enter {
+            try ready(subject, client, generation)
+            let pid = subject.pid, key = try GuideKey(parsing: "return")
+            await Self.touching(pid) { GuideInput.press(key, pid: pid) }
+        }
+        return await finish(arguments.enter ? "typed and pressed return" : "typed", label, subject, client, generation)
+    }
+
+    /// 圈住输入框，把光标放进去，读回确认。
+    private func putCursor(in subject: Subject, _ client: String, _ generation: Int) async throws {
         let rect = try await approach(subject, client, generation)
         let handle = try self.handle(subject), pid = subject.pid
         let point = CGPoint(x: rect.midX, y: rect.midY)
@@ -108,23 +143,23 @@ extension AIGuideService {
             return false
         }
         await Self.touching(pid) { GuideInput.focus(handle) }
-        var focused = await isFocused()
-        if !focused {
-            try ready(subject, client, generation)
-            let clicked = await Self.touching(pid) { () -> Bool in
-                guard GuideInput.hits(point, handle) else { return false }
-                GuideInput.click(at: point, right: false, double: false)
-                return true
-            }
-            if clicked { focused = await isFocused() }
-        }
-        guard focused else { throw Self.stop("Could not put the cursor in this field. Click it, look again, then type.") }
+        if await isFocused() { return }
         try ready(subject, client, generation)
-        // 已经是这段字了：再写一遍，有的输入框会变成两份。
-        if arguments.replace, await Self.touching(pid, { WindowReader.value(of: handle) }) == arguments.text {
-            return await finish("typed", label, subject, client, generation)
+        let clicked = await Self.touching(pid) { () -> Bool in
+            guard GuideInput.hits(point, handle) else { return false }
+            GuideInput.click(at: point, right: false, double: false)
+            return true
         }
+        if clicked, await isFocused() { return }
+        throw Self.stop("Could not put the cursor in this field. Click it, look again, then type.")
+    }
+
+    /// 光标已经在位，写进去。
+    private func enterText(_ arguments: TypeArguments, _ subject: Subject, _ client: String, _ generation: Int) async throws {
+        let pid = subject.pid
         if arguments.replace {
+            // 已经是这段字了：再写一遍，有的输入框会变成两份。
+            if let handle = subject.item?.handle, await Self.touching(pid, { WindowReader.value(of: handle) }) == arguments.text { return }
             await Self.touching(pid) {
                 if let key = try? GuideKey(parsing: "cmd+a") { GuideInput.press(key, pid: pid) }
                 usleep(80_000)
@@ -138,17 +173,16 @@ extension AIGuideService {
         }
         try stillGoing(client, generation)
         guard result.inserted else { throw Self.stop("The text could not be entered. Click the field, look again and retry.") }
-        return await finish("typed", label, subject, client, generation)
+    }
+
+    private func appSubject(_ wanted: String) throws -> Subject {
+        let app = try Self.resolve(wanted).get()
+        return Subject(pid: app.processIdentifier, bundleID: app.bundleIdentifier ?? Self.name(of: app), app: Self.name(of: app),
+                       windowID: nil, item: nil, icon: app.icon)
     }
 
     private func press(_ arguments: PressArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
-        let app: NSRunningApplication
-        switch Self.resolve(arguments.app) {
-        case .success(let found): app = found
-        case .failure(let error): throw error
-        }
-        let subject = Subject(pid: app.processIdentifier, bundleID: app.bundleIdentifier ?? Self.name(of: app), app: Self.name(of: app),
-                              windowID: nil, item: nil, icon: app.icon)
+        let subject = try appSubject(arguments.app)
         try await permit(subject, client, generation)
         let pid = subject.pid
         func verdict(_ key: GuideKey) async -> GuideActionPolicy.Verdict {
@@ -157,10 +191,8 @@ extension AIGuideService {
         }
         let all = arguments.keys.map(\.text).joined(separator: " ")
         // 要问的先问完再开始按：按到一半停下来问，重来时前面的键会重复。
-        for key in arguments.keys {
-            guard await verdict(key) == .confirm else { continue }
+        if arguments.keys.contains(where: { GuideActionPolicy.press($0, inPassword: false, bundleID: subject.bundleID) == .confirm }) {
             try await check(.confirm, L("aiguide.log.press \(all)"), subject, client, generation)
-            break
         }
         try await bringForward(subject, client, generation)
         var pressed: [String] = []
@@ -442,14 +474,14 @@ extension AIGuideService {
         do {
             try stillGoing(client, generation)
             GuideSession.shared.begin(client: client, app: subject.app)
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: 500_000_000)
             try stillGoing(client, generation)
         } catch {
             return .error("\(outcome), but then: \((error as? Stop)?.message ?? "stopped")")
         }
         guard let app = NSRunningApplication(processIdentifier: subject.pid), !app.isTerminated else { return .text("\(outcome). \(subject.app) is no longer running.") }
-        let reply = await read(app, bundleID: subject.bundleID, LookArguments([:]), client: client)
+        let reply = await read(app, bundleID: subject.bundleID, LookArguments([:]), client: client, afterAction: true)
         let text = reply.content.first?["text"] as? String ?? ""
-        return .text("\(outcome). This is what the window looks like now:\n\(text)")
+        return .text("\(outcome). \(text)")
     }
 }

@@ -27,7 +27,18 @@ final class AIGuideService: ObservableObject {
         let bundleID: String
         let appName: String
         let windowID: Int
-        let items: [WindowReader.Item]
+        /// nil = 后来没了；编号不挪。
+        var items: [WindowReader.Item?]
+        let client: String
+        /// 整扇窗都在里面（没用过滤词）：动手之后可以只说变化。
+        let isWhole: Bool
+    }
+
+    /// 同一个 AX 元素。
+    private struct ElementKey: Hashable {
+        let handle: AXUIElement
+        static func == (a: Self, b: Self) -> Bool { CFEqual(a.handle, b.handle) }
+        func hash(into hasher: inout Hasher) { hasher.combine(CFHash(handle)) }
     }
 
     /// 最近几次 `look`，新的在后。
@@ -195,15 +206,16 @@ final class AIGuideService: ObservableObject {
         return await read(app, bundleID: bundleID, arguments, client: client)
     }
 
-    /// 已经允许过了，读一遍（动手之后也用它带回新的清单）。
-    func read(_ app: NSRunningApplication, bundleID: String, _ arguments: LookArguments, client: String) async -> MCPToolResult {
+    /// 已经允许过了，读一遍。`afterAction`：动手之后带回结果，能只说变化就只说变化。
+    func read(_ app: NSRunningApplication, bundleID: String, _ arguments: LookArguments, client: String,
+              afterAction: Bool = false) async -> MCPToolResult {
         let isDock = bundleID == WindowReader.dockBundleID
         let pid = app.processIdentifier
         let name = Self.name(of: app)
         let result = await Self.touching(pid) {
             Result {
                 isDock ? try WindowReader.scanDock(pid: pid, query: arguments.query ?? "")
-                    : try WindowReader.scan(pid: pid, windowID: arguments.window, query: arguments.query ?? "", screenshot: arguments.screenshot)
+                    : try WindowReader.scan(pid: pid, windowID: arguments.window, query: arguments.query ?? "", screenshot: arguments.screenshot || arguments.readPicture)
             }
         }
         let scan: WindowReader.Scan
@@ -221,13 +233,16 @@ final class AIGuideService: ObservableObject {
         func stillAllowed() -> Bool { isActive(client) && (isDock || mayLook(client, bundleID)) }
         guard stillAllowed() else { return Self.inactive }
 
+        if afterAction, let changes = noteChanges(scan, pid: pid, client: client) { return .text(changes) }
+
         let id = nextSnapshot
         nextSnapshot += 1
-        snapshots.append(Snapshot(id: id, pid: pid, bundleID: bundleID, appName: name, windowID: scan.window.id, items: scan.items))
+        snapshots.append(Snapshot(id: id, pid: pid, bundleID: bundleID, appName: name, windowID: scan.window.id, items: scan.items,
+                                  client: client, isWhole: arguments.query == nil && !isDock))
         if snapshots.count > Self.maxSnapshots { snapshots.removeFirst(snapshots.count - Self.maxSnapshots) }
 
         var text = GuideText.Snapshot(id: id, app: name, bundleID: bundleID, windowID: scan.window.id, windowTitle: scan.title,
-                                      windowFrame: scan.window.frame, elements: scan.items.map(\.element), menus: scan.menus)
+                                      windowFrame: scan.window.frame, elements: scan.items.map(\.element), menus: afterAction ? [] : scan.menus)
         text.truncated = scan.truncated
         text.otherWindows = scan.otherWindows
         text.query = arguments.query
@@ -236,26 +251,72 @@ final class AIGuideService: ObservableObject {
             text.notes.append("The Dock is on a different screen than the mouse pointer. Tell the user to look there.")
         }
         var image: Data?
-        if arguments.screenshot, !isDock {
+        var picture: [String] = []
+        if arguments.screenshot || arguments.readPicture, !isDock {
+            let wanted = arguments.screenshot ? "screenshot" : "picture text"
             if scan.screenshot == .passwordField {
-                text.notes.append("No screenshot: the window has a password field.")
+                text.notes.append("No \(wanted): the window has a password field.")
             } else if scan.screenshot == .unsure {
-                text.notes.append("No screenshot: Baobox could not make sure that the window has no password field.")
-            } else if let shot = await Self.screenshot(windowID: scan.window.id, size: scan.window.frame.size) {
+                text.notes.append("No \(wanted): Baobox could not make sure that the window has no password field.")
+            } else if !arguments.screenshot, let found = await Self.pictureText(scan) {
+                picture = found
+            } else if arguments.screenshot, let shot = await Self.screenshot(windowID: scan.window.id, size: Self.pictureFrame(scan).size) {
                 image = shot.data
                 let factor = shot.pointsPerPixel
                 text.notes.append(factor == 1 ? "The screenshot is 1 pixel per point, so its pixel positions are the coordinates point expects."
                     : "The screenshot is scaled down: multiply its pixel positions by \(String(format: "%.3f", factor)) to get points.")
+                if scan.toolbarHeight > 0 { text.notes.append("It leaves out the toolbar: then add \(Int(scan.toolbarHeight)) to y.") }
             } else {
-                text.notes.append("No screenshot: Baobox could not capture the window (it may lack the \(Permissions.screenRecordingName) permission).")
+                text.notes.append("No \(wanted): Baobox could not capture the window (it may lack the \(Permissions.screenRecordingName) permission).")
             }
         }
         guard stillAllowed() else {
             snapshots.removeAll { $0.id == id }
             return Self.inactive
         }
-        let reply = MCPToolResult.text(GuideText.list(text))
+        var body = GuideText.list(text)
+        if arguments.readPicture, !arguments.screenshot {
+            body += "\nText recognized in the picture of the window (not clickable by id):\n" + (picture.isEmpty ? "none" : picture.joined(separator: "\n"))
+        }
+        let reply = MCPToolResult.text(body)
         return image.map { reply.appendingImage($0, mimeType: "image/jpeg") } ?? reply
+    }
+
+    /// 和这个 AI 上次整份读过的比，记下新样子，返回变化；换了窗口、变得太多就返回 nil（整份重发）。
+    private func noteChanges(_ scan: WindowReader.Scan, pid: pid_t, client: String) -> String? {
+        guard !scan.truncated, let index = snapshots.lastIndex(where: { $0.client == client && $0.pid == pid && $0.windowID == scan.window.id && $0.isWhole })
+        else { return nil }
+        var snapshot = snapshots[index]
+        typealias Changes = GuideChanges<ElementKey>
+        let changes = Changes(old: snapshot.items.map { $0.map { Changes.Entry(key: ElementKey(handle: $0.handle), element: $0.element) } },
+                              new: scan.items.map { Changes.Entry(key: ElementKey(handle: $0.handle), element: $0.element) })
+        guard !changes.isMostlyNew else { return nil }
+        let goneNames = changes.gone.compactMap { snapshot.items[$0]?.element.name }
+        snapshot.items = changes.merged.map { $0.map { scan.items[$0] } }
+        // 挪到最后：正在用的不能被挤掉。
+        snapshots.remove(at: index)
+        snapshots.append(snapshot)
+        return GuideText.changes(changes, snapshot: snapshot.id, windowID: scan.window.id, title: scan.title, window: scan.window.frame,
+                                 elements: snapshot.items.map { $0?.element }, goneNames: goneNames)
+    }
+
+    /// 截图对应的那块（不含全屏时拆出去的工具栏）。
+    private static func pictureFrame(_ scan: WindowReader.Scan) -> CGRect {
+        let frame = scan.window.frame
+        return CGRect(x: frame.minX, y: frame.minY + scan.toolbarHeight, width: frame.width, height: frame.height - scan.toolbarHeight)
+    }
+
+    /// 在本机认窗口画面上的字，每行一段：文字 + 相对窗口左上角的位置。图不出这台电脑。
+    private static func pictureText(_ scan: WindowReader.Scan) async -> [String]? {
+        guard Permissions.hasScreenRecording, let id = CGWindowID(exactly: scan.window.id),
+              let image = try? await CaptureEngine.capture(.window(id)) else { return nil }
+        let size = pictureFrame(scan).size, top = scan.toolbarHeight
+        return await inBackground {
+            TextRecognizer.pieces(image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages).prefix(200).map { piece in
+                "\"\(GuideText.oneLine(piece.text, limit: GuideText.maxValueLength))\" at \(Int(piece.box.minX * size.width)),\(Int(piece.box.minY * size.height + top)) "
+                    + "\(Int(piece.box.width * size.width))x\(Int(piece.box.height * size.height))"
+            }
+        }
     }
 
     private func listApps(client: String) async -> MCPToolResult {
@@ -344,7 +405,8 @@ final class AIGuideService: ObservableObject {
             throw GuideArgumentError(message: "\(id.text) belongs to a snapshot that is gone. Call look again and use the new ids.")
         }
         guard found.items.indices.contains(id.index - 1) else { throw GuideArgumentError(message: "There is no element \(id.text).") }
-        return (found, found.items[id.index - 1])
+        guard let item = found.items[id.index - 1] else { throw GuideArgumentError(message: "\(id.text) is gone from the window. Look again.") }
+        return (found, item)
     }
 
     // MARK: - point

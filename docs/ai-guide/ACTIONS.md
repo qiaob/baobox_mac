@@ -11,11 +11,19 @@
 |---|---|---|
 | `open_app` | `app` | `NSWorkspace` 打开；没在运行、在别的桌面都行，等它的窗口出来 |
 | `click` | `element`、`button`（left / right）、`double` | 原生控件用 `AXPress`，不动鼠标；网页里的、右键、双击合成真的鼠标点击 |
-| `type` | `element`、`text`、`replace` | 先把光标放进去并读回确认，再用 `TextInserter`；`replace` = 先 ⌘A。不按回车 |
+| `type` | `element` 或 `app`、`text`、`replace`、`enter` | 给 `element`：先把光标放进去并读回确认；给 `app`：光标在哪打在哪。写用 `TextInserter`；`replace` = 先 ⌘A；`enter` = 打完按回车 |
 | `press` | `app`、`keys` | 一个键或空格隔开的一串（最多 20 个，如 `down down return`），直接投给目标 App 的进程，碰不到全局快捷键 |
 | `scroll` | `element`、`direction`、`amount` | 鼠标挪过去滚，滚完放回原处 |
 
-`element` 用 `look` 的编号。每次做完都带回新的元素清单，省一次 `look`。`point` 保留：用户想自己点时用它。
+`element` 用 `look` 的编号。`point` 保留：用户想自己点时用它。
+
+**靠文字确认，不靠图**（2026-12-21 用户实测后改：每步都回传图片，太慢）：
+
+- 每次做完只带回**变化的部分**：新的、变了的、没了的（`Logic/GuideChanges`）。没变的元素编号一直有效。换了窗口、变得太多才整份重发。
+- App 全屏时，系统把标签栏拆成单独一扇窗贴在上面（Brave 是 1512×75，排在最前）。它并进主窗口，不单独算：
+  以前默认读到的是它，网页内容一个字没有，AI 只好截图；地址栏还被判成滚出去了。
+- `look` 加 `read_picture`：在本机认画面上的字，给文字和位置，不给图。游戏棋盘、图表这类画出来的内容用它。
+  2048 棋盘 14 个数字全对；装好后第一次要加载约 20 秒，之后 0.1–0.2 秒。有密码框时同样不给。
 
 动手前依次：重读元素（类型、名字变了就回 `target_changed`）→ 窗口不在前面就带到前面 → 滚出去的试着滚回来 →
 圈 0.4 秒 → 再读一遍 → 合成点击前确认那个点上最上面的就是这个元素（同一个 App 的另一扇窗、网页里的遮罩盖着也不点）。哪一步不对就不动，把原因告诉 AI。
@@ -64,4 +72,4 @@ AI 自己的客户端、⌘V（会贴出剪贴板里的东西）、「允许」�
 ## 6. 代码
 
 `AIGuideActions.swift`（五个工具、动手前的检查）、`GuideInput.swift`（真的点、按、滚）、`GuideSession.swift`（状态条、Esc、用户动没动）、
-`Logic/GuideActionPolicy.swift` / `GuideKey.swift` / `GuideActionArguments.swift`。
+`Logic/GuideChanges.swift`（只说变化）、`Logic/GuideActionPolicy.swift` / `GuideKey.swift` / `GuideActionArguments.swift`。

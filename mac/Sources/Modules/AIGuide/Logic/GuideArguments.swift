@@ -11,12 +11,15 @@ struct LookArguments: Equatable {
     var window: Int?
     var query: String?
     var screenshot = false
+    /// 认画面上的字，只给文字和位置，不给图。
+    var readPicture = false
 
     init(_ raw: [String: Any]) {
         app = GuideArguments.text(raw["app"])
         window = GuideArguments.integer(raw["window"])
         query = GuideArguments.text(raw["query"])
         screenshot = raw["screenshot"] as? Bool ?? false
+        readPicture = raw["read_picture"] as? Bool ?? false
     }
 }
 

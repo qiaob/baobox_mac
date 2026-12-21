@@ -56,4 +56,10 @@ enum GuideGeometry {
         let factor = max(1, longest / maxImageEdge)
         return (CGSize(width: max(1, (window.width / factor).rounded()), height: max(1, (window.height / factor).rounded())), factor)
     }
+
+    /// App 全屏时，系统把标签栏 / 工具栏拆成单独一扇窗贴在上面（Brave：1512×75）。它是不是 `main` 的那一条。
+    static func isToolbar(_ strip: CGRect, of main: CGRect) -> Bool {
+        abs(strip.minX - main.minX) <= 2 && abs(strip.width - main.width) <= 2 && abs(strip.maxY - main.minY) <= 4
+            && strip.height <= 160 && strip.height < main.height / 2
+    }
 }

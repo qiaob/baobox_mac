@@ -269,7 +269,7 @@ final class GuideOverlay: ObservableObject {
 
     private nonisolated static func sight(_ source: Source, pid: pid_t, windowID: Int, frontmost: pid_t?) -> Sight {
         let windows = WindowReader.screenWindows()
-        let window = windows.first { $0.id == windowID }
+        let window = WindowReader.window(windowID, in: windows)
         let frame: CGRect
         switch source {
         case .area(let rect):

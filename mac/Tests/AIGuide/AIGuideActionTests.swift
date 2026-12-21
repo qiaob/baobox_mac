@@ -65,4 +65,50 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertThrowsError(try ScrollArguments(["element": "s1e2", "amount": 999_999]))
         XCTAssertThrowsError(try PressArguments(["keys": "a"]))
     }
+
+    // MARK: - 只说变化
+
+    private func element(_ name: String, value: String? = nil, x: CGFloat = 0, place: GuideElement.Place = .window) -> GuideElement {
+        GuideElement(role: "AXButton", name: name, value: value, frameCG: CGRect(x: x, y: 0, width: 10, height: 10), place: place)
+    }
+
+    func testChangesKeepOldIDs() {
+        typealias C = GuideChanges<Int>
+        let old: [C.Entry?] = [.init(key: 1, element: element("a")), .init(key: 2, element: element("b", value: "1")), .init(key: 3, element: element("c"))]
+        // a 只是挪了位置；b 的值变了；c 没了；d 是新的，排在最前面。
+        let new: [C.Entry] = [.init(key: 4, element: element("d")), .init(key: 1, element: element("a", x: 50)), .init(key: 2, element: element("b", value: "2"))]
+        let changes = C(old: old, new: new)
+        XCTAssertEqual(changes.merged, [1, 2, nil, 0])
+        XCTAssertEqual([changes.added, changes.changed, changes.gone], [[3], [1], [2]])
+        XCTAssertFalse(changes.isMostlyNew)
+        let text = GuideText.changes(changes, snapshot: 7, windowID: 9, title: "T", window: .zero,
+                                     elements: changes.merged.map { $0.map { new[$0].element } }, goneNames: ["c"])
+        XCTAssertTrue(text.contains("s7e2 button \"b\" value \"2\"") && text.contains("s7e4 button \"d\"") && text.contains("Gone: \"c\""), text)
+        XCTAssertFalse(text.contains("s7e1 "), text)
+        // 再比一次：没了的空位不动，也不再报一遍。
+        let again = C(old: changes.merged.map { $0.map { new[$0] } }, new: new)
+        XCTAssertEqual(again.merged, [1, 2, nil, 0])
+        XCTAssertTrue(again.added.isEmpty && again.changed.isEmpty && again.gone.isEmpty)
+    }
+
+    func testANewPageIsSentWhole() {
+        typealias C = GuideChanges<Int>
+        let entries = { (range: Range<Int>) in range.map { C.Entry(key: $0, element: self.element("\($0)")) } }
+        XCTAssertTrue(C(old: entries(0..<100), new: entries(200..<300)).isMostlyNew)
+        XCTAssertFalse(C(old: entries(0..<100), new: entries(0..<130)).isMostlyNew)
+    }
+
+    /// Brave 全屏：标签栏 1512×75 贴在网页 1512×834 上面。
+    func testFullScreenToolbar() {
+        let main = CGRect(x: 0, y: 148, width: 1512, height: 834)
+        XCTAssertTrue(GuideGeometry.isToolbar(CGRect(x: 0, y: 73, width: 1512, height: 75), of: main))
+        XCTAssertFalse(GuideGeometry.isToolbar(CGRect(x: 100, y: 73, width: 600, height: 75), of: main))
+        XCTAssertFalse(GuideGeometry.isToolbar(main, of: main))
+    }
+
+    func testTypeTargets() throws {
+        XCTAssertEqual(try TypeArguments(["app": "Brave", "text": "a", "enter": true]).target, .cursor(app: "Brave"))
+        XCTAssertTrue(try TypeArguments(["app": "Brave", "text": "a", "enter": true]).enter)
+        XCTAssertThrowsError(try TypeArguments(["text": "a"]))
+    }
 }

@@ -18,13 +18,26 @@ struct ClickArguments: Equatable {
 struct TypeArguments: Equatable {
     static let maxLength = 5000
 
-    let element: GuideElementID
+    enum Target: Equatable {
+        case element(GuideElementID)
+        /// 光标在哪就打在哪。
+        case cursor(app: String)
+    }
+
+    let target: Target
     let text: String
+    /// 打完按回车。
+    let enter: Bool
     /// 先把原有内容全选，再写。
     let replace: Bool
 
     init(_ raw: [String: Any]) throws {
-        element = try GuideArguments.element(raw)
+        if raw["element"] == nil, let app = GuideArguments.text(raw["app"]) {
+            target = .cursor(app: app)
+        } else {
+            target = .element(try GuideArguments.element(raw))
+        }
+        enter = raw["enter"] as? Bool ?? false
         // 换行、制表符留着，别的控制字符不要。
         let text = String(String.UnicodeScalarView((raw["text"] as? String ?? "").replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars
             .filter { $0 == "\n" || $0 == "\t" || $0.properties.generalCategory != .control }))

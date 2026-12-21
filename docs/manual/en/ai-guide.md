@@ -42,7 +42,8 @@ click, type, press keys, scroll and open apps for you.
 ## Permissions
 
 - **Accessibility** (called “Device Control and Data Access” on newer systems): needed to read the buttons in a window
-- **Screen Recording**: only used when an AI asks for a screenshot; optional
+- **Screen Recording**: only used when an AI asks for a screenshot or needs the text inside pictures, games and
+  charts; optional. That text is recognized on this Mac, and the picture stays here
 
 ## Privacy
 
