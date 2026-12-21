@@ -26,7 +26,7 @@ enum GuideCapture {
         config.height = Int((part.height * scale).rounded())
         config.showsCursor = false
         config.captureResolution = .best
-        if #available(macOS 14.2, *) { config.includeChildWindows = false }
+        // 附属窗口照样画进来（默认就是）：全屏 Brave 的标签栏、地址栏就是附属窗口，去掉的话顶上一片空白。
         guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) else { return nil }
         return Shot(image: image, frame: part)
     }

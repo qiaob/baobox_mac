@@ -286,15 +286,19 @@ final class AIGuideService: ObservableObject {
 
     /// 和这个 AI 上次整份读过的比，记下新样子，返回变化；换了窗口、变得太多就返回 nil（整份重发）。
     private func noteChanges(_ scan: WindowReader.Scan, pid: pid_t, client: String) -> String? {
-        guard !scan.truncated, let index = snapshots.lastIndex(where: { $0.client == client && $0.pid == pid && $0.windowID == scan.window.id && $0.isWhole })
+        guard let index = snapshots.lastIndex(where: { $0.client == client && $0.pid == pid && $0.windowID == scan.window.id && $0.isWhole })
         else { return nil }
         var snapshot = snapshots[index]
         typealias Changes = GuideChanges<ElementKey>
         let changes = Changes(old: snapshot.items.map { $0.map { Changes.Entry(key: ElementKey(handle: $0.handle), element: $0.element) } },
                               new: scan.items.map { Changes.Entry(key: ElementKey(handle: $0.handle), element: $0.element) })
         guard !changes.isMostlyNew else { return nil }
-        let goneNames = changes.gone.compactMap { snapshot.items[$0]?.element.name }
-        snapshot.items = changes.merged.map { $0.map { scan.items[$0] } }
+        // 页面太大没读完：没读到的不等于没了，留着旧的（点之前会再核对）。
+        let old = snapshot.items
+        let goneNames = scan.truncated ? [] : changes.gone.compactMap { old[$0]?.element.name }
+        snapshot.items = changes.merged.enumerated().map { slot, position in
+            position.map { scan.items[$0] } ?? (scan.truncated && slot < old.count ? old[slot] : nil)
+        }
         // 挪到最后：正在用的不能被挤掉。
         snapshots.remove(at: index)
         snapshots.append(snapshot)
@@ -347,7 +351,7 @@ final class AIGuideService: ObservableObject {
 
     /// 打开一个 App、或把它从别的桌面带过来的办法。
     private static var dockHint: String {
-        actionsEnabled ? "To open an app or bring it here, call open_app."
+        actionsEnabled ? "To open an app or bring it here, call open_app (if you do not have that tool, the user has to restart this session)."
             : "To open an app or bring it here, look with app=com.apple.dock and point at its icon."
     }
 
@@ -393,6 +397,19 @@ final class AIGuideService: ObservableObject {
             else { return nil }
             return (data, target.pointsPerPixel, origin)
         }
+    }
+
+    /// 这个 AI 读过这扇窗。
+    func hasRead(_ window: Int, pid: pid_t, client: String) -> Bool {
+        snapshots.contains { $0.client == client && $0.pid == pid && $0.windowID == window }
+    }
+
+    /// 按窗口号找：读过的才算。
+    func snapshot(window: Int, client: String) throws -> Snapshot {
+        guard let found = snapshots.last(where: { $0.windowID == window && $0.client == client }) else {
+            throw GuideArgumentError(message: "Call look on window \(window) first.")
+        }
+        return found
     }
 
     /// 编号对应的元素。

@@ -27,6 +27,8 @@ extension AIGuideService {
         let app: String
         let windowID: Int?
         let item: WindowReader.Item?
+        /// 按坐标点的地方，相对窗口左上角。
+        var spot: CGPoint?
         let icon: NSImage?
     }
 
@@ -66,7 +68,14 @@ extension AIGuideService {
     // MARK: - 五个工具
 
     private func click(_ arguments: ClickArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
-        let subject = try subject(of: arguments.element, client)
+        switch arguments.target {
+        case .spot(let window, let point): return try await clickSpot(window, point, arguments, client, generation)
+        case .element(let id): return try await clickElement(id, arguments, client, generation)
+        }
+    }
+
+    private func clickElement(_ id: GuideElementID, _ arguments: ClickArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
+        let subject = try subject(of: id, client)
         try await permit(subject, client, generation)
         let element = try await liveElement(subject)
         let label = element.name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickUnnamed")
@@ -90,6 +99,34 @@ extension AIGuideService {
         return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right || place == .menuBar || place == .openMenu)
     }
 
+    /// 画出来的东西（游戏棋盘、图表）没有元素，按坐标点。那里要是有个叫「删除」的，照样先问。
+    private func clickSpot(_ window: Int, _ spot: CGPoint, _ arguments: ClickArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
+        let snapshot = try snapshot(window: window, client: client)
+        guard mayLook(client, snapshot.bundleID) else { throw Self.stop("You may not look at \(snapshot.appName). Call look first to ask the user.") }
+        let subject = Subject(pid: snapshot.pid, bundleID: snapshot.bundleID, app: snapshot.appName, windowID: window, item: nil, spot: spot,
+                              icon: NSRunningApplication(processIdentifier: snapshot.pid)?.icon)
+        try await permit(subject, client, generation)
+        let pid = subject.pid
+        var point = try await approach(subject, client, generation).center
+        let target = point
+        let found = await Self.touching(pid) { WindowReader.name(at: target, pid: pid) }
+        let label = found.name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickSpot \(Int(spot.x)) \(Int(spot.y))")
+        let verdict = GuideActionPolicy.click(name: found.name, role: found.role)
+        if verdict != .allowed {
+            try await check(verdict, label, subject, client, generation)
+            point = try await approach(subject, client, generation).center
+        }
+        try ready(subject, client, generation)
+        let final = point
+        let done = await Self.touching(pid) { () -> Bool in
+            guard GuideInput.hits(final, pid: pid, windowID: window) else { return false }
+            GuideInput.click(at: final, right: arguments.right, double: arguments.double)
+            return true
+        }
+        guard done else { throw Self.stop("not_visible: something else is covering that spot. Look again.") }
+        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right)
+    }
+
     private func type(_ arguments: TypeArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
         let label = arguments.enter ? L("aiguide.log.typeEnter \(arguments.text.count)") : L("aiguide.log.type \(arguments.text.count)")
         /// 打完要按回车的，和 `press` 按回车同一个规矩；先问再打。
@@ -108,10 +145,11 @@ extension AIGuideService {
             try await checkEnter(subject)
             try await putCursor(in: subject, client, generation)
         case .cursor(let app):
-            subject = try appSubject(app)
+            subject = try appSubject(app, window: arguments.window)
             try await permit(subject, client, generation)
             try await checkEnter(subject)
             try await bringForward(subject, client, generation)
+            try await checkFrontWindow(subject, client)
             try await checkPage(subject)
             let pid = subject.pid
             guard let field = await Self.touching(pid, { WindowReader.focusedField(pid: pid) }) else {
@@ -167,7 +205,9 @@ extension AIGuideService {
             try ready(subject, client, generation)
         }
         guard !IsSecureEventInputEnabled() else { throw Self.stop("A password field is active somewhere. Baobox does not type now.") }
-        let result = await TextInserter.insert(arguments.text, into: NSRunningApplication(processIdentifier: pid), copyOnFailure: false,
+        let result = await TextInserter.insert(arguments.text, into: NSRunningApplication(processIdentifier: pid),
+                                               // 直接改输入框的值，App 不当是用户打的（浏览器地址栏改完按回车不跳转）：一律粘贴。
+                                               mode: .alwaysPaste, copyOnFailure: false,
                                                checkKeyboardBeforePaste: true) { [weak self] in
             (try? self?.ready(subject, client, generation)) != nil
         }
@@ -175,14 +215,29 @@ extension AIGuideService {
         guard result.inserted else { throw Self.stop("The text could not be entered. Click the field, look again and retry.") }
     }
 
-    private func appSubject(_ wanted: String) throws -> Subject {
+    private func appSubject(_ wanted: String, window: Int?) throws -> Subject {
         let app = try Self.resolve(wanted).get()
         return Subject(pid: app.processIdentifier, bundleID: app.bundleIdentifier ?? Self.name(of: app), app: Self.name(of: app),
-                       windowID: nil, item: nil, icon: app.icon)
+                       windowID: window, item: nil, icon: app.icon)
+    }
+
+    /// 只说了 App 的（按键、打在光标处）：最前面得是指定的那扇窗；没指定的话，得是这个 AI 读过的，免得按进用户的另一扇窗。
+    private func checkFrontWindow(_ subject: Subject, _ client: String) async throws {
+        let pid = subject.pid
+        guard let front = await Self.touching(pid, { WindowReader.frontWindow(pid: pid) }) else {
+            if let wanted = subject.windowID { throw Self.stop("Window \(wanted) of \(subject.app) is not on the current desktop.") }
+            return
+        }
+        let title = front.title.map { " \"\(GuideText.oneLine($0, limit: GuideText.maxValueLength))\"" } ?? ""
+        if let wanted = subject.windowID {
+            guard front.id == wanted else { throw Self.stop("Window \(wanted) could not be brought to the front; window \(front.id)\(title) is there. Nothing was done.") }
+        } else if !hasRead(front.id, pid: pid, client: client) {
+            throw Self.stop("Nothing was done: the front window of \(subject.app) is \(front.id)\(title), which you have not read. Look at it first, or give window.")
+        }
     }
 
     private func press(_ arguments: PressArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
-        let subject = try appSubject(arguments.app)
+        let subject = try appSubject(arguments.app, window: arguments.window)
         try await permit(subject, client, generation)
         let pid = subject.pid
         func verdict(_ key: GuideKey) async -> GuideActionPolicy.Verdict {
@@ -195,11 +250,18 @@ extension AIGuideService {
             try await check(.confirm, L("aiguide.log.press \(all)"), subject, client, generation)
         }
         try await bringForward(subject, client, generation)
+        try await checkFrontWindow(subject, client)
+        let isTerminal = TextInsertionPolicy.isTerminal(bundleID: subject.bundleID)
         var pressed: [String] = []
         do {
             for key in arguments.keys {
                 // 前面的键可能移动了焦点、换了页，每一下都重新看。
                 if case .forbidden(let reason) = await verdict(key) { throw Self.stop(reason) }
+                // 一个字一个字地按会过输入法：拼音开着时，数字成了选字（「play2048.co」变成「play08.co」）。
+                if key.isCharacter, !isTerminal, let field = await Self.touching(pid, { WindowReader.focusedField(pid: pid) }),
+                   TextInsertionPolicy.textRoles.contains(field.role) {
+                    throw Self.stop("The cursor is in a text field. Use type with app and text instead of pressing letters: an input method can change them.")
+                }
                 try await checkPage(subject)
                 try ready(subject, client, generation)
                 await Self.touching(pid) { GuideInput.press(key, pid: pid) }
@@ -373,8 +435,17 @@ extension AIGuideService {
 
     /// 等用户停手，把窗口带到前面，圈住目标给用户看一眼，再确认一遍。返回目标露出来的部分（CG 坐标）。
     private func approach(_ subject: Subject, _ client: String, _ generation: Int) async throws -> CGRect {
-        guard let item = subject.item, let windowID = subject.windowID else { throw Self.stop("target_gone: look again.") }
-        let source = GuideOverlay.Source.element(item.handle, place: item.element.place, clip: item.clip)
+        let pid = subject.pid
+        guard let windowID = subject.windowID else { throw Self.stop("target_gone: look again.") }
+        let item = subject.item
+        let source: GuideOverlay.Source
+        if let item {
+            source = .element(item.handle, place: item.element.place, clip: item.clip)
+        } else if let spot = subject.spot {
+            source = .area(CGRect(x: spot.x - 12, y: spot.y - 12, width: 24, height: 24))
+        } else {
+            throw Self.stop("target_gone: look again.")
+        }
         func sight() async -> GuideOverlay.Sight { await GuideOverlay.look(source, pid: subject.pid, windowID: windowID) }
 
         try await waitForUser(subject, client, generation)
@@ -383,13 +454,13 @@ extension AIGuideService {
         var isClear = false
         if case .visible(let rect) = now, isFront {
             // 同一个 App 的另一扇窗也可能盖着它。
-            isClear = await Self.touching(subject.pid) { GuideInput.hits(CGPoint(x: rect.midX, y: rect.midY), item.handle) }
+            isClear = await Self.touching(pid) { item.map { GuideInput.hits(rect.center, $0.handle) } ?? GuideInput.hits(rect.center, pid: pid, windowID: windowID) }
         }
-        if !isClear, item.element.place != .openMenu {
+        if !isClear, item?.element.place != .openMenu {
             try await bringForward(subject, client, generation)
             now = await sight()
         }
-        if case .scrolledOff = now {
+        if case .scrolledOff = now, let item {
             await Self.touching(subject.pid) { GuideInput.scrollToVisible(item.handle) }
             try? await Task.sleep(nanoseconds: 400_000_000)
             now = await sight()
@@ -397,7 +468,7 @@ extension AIGuideService {
         let first = try rect(now, subject)
         GuideSession.shared.showRing(around: first)
         try? await Task.sleep(nanoseconds: 400_000_000)
-        _ = try await liveElement(subject)
+        if item != nil { _ = try await liveElement(subject) }
         try await checkPage(subject)
         // 圈是 Baobox 自己的窗口：点自己的界面时别让它挡在前面。
         if subject.pid == Self.ownPID { GuideSession.shared.hideRing() }
@@ -426,9 +497,13 @@ extension AIGuideService {
         try await waitForUser(subject, client, generation)
         let pid = subject.pid, handle = subject.item?.handle
         func isFront() -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
-        if isFront(), handle == nil { return }
+        let windowID = subject.windowID
+        if isFront(), handle == nil {
+            guard let windowID else { return }
+            if await Self.touching(pid, { WindowReader.frontWindow(pid: pid)?.id }) == windowID { return }
+        }
         if pid == Self.ownPID { NSApp.activate(ignoringOtherApps: true) }
-        await Self.touching(pid) { GuideInput.bringForward(pid: pid, window: handle.flatMap(WindowReader.window(of:))) }
+        await Self.touching(pid) { GuideInput.bringForward(pid: pid, window: handle.flatMap(WindowReader.window(of:)) ?? windowID.flatMap { WindowReader.handle(ofWindow: $0, pid: pid) }) }
         for _ in 0..<15 where !isFront() { try? await Task.sleep(nanoseconds: 100_000_000) }
         guard isFront() else { throw Self.stop("\(subject.app) could not be brought to the front. Use open_app, then look again.") }
         // 前台刚换，等窗口画完。
@@ -475,13 +550,31 @@ extension AIGuideService {
             try stillGoing(client, generation)
             GuideSession.shared.begin(client: client, app: subject.app)
             try? await Task.sleep(nanoseconds: 500_000_000)
+            // 点了链接、按了回车：等网页加载完再读，最多再等 4 秒。
+            let pid = subject.pid
+            for _ in 0..<13 {
+                guard await Self.touching(pid, { WindowReader.isLoading(pid: pid) }) else { break }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                try stillGoing(client, generation)
+            }
             try stillGoing(client, generation)
         } catch {
             return .error("\(outcome), but then: \((error as? Stop)?.message ?? "stopped")")
         }
         guard let app = NSRunningApplication(processIdentifier: subject.pid), !app.isTerminated else { return .text("\(outcome). \(subject.app) is no longer running.") }
-        let reply = await read(app, bundleID: subject.bundleID, LookArguments([:]), client: client, afterAction: true)
-        let text = reply.content.first?["text"] as? String ?? ""
+        func readText() async -> String {
+            await read(app, bundleID: subject.bundleID, LookArguments([:]), client: client, afterAction: true).content.first?["text"] as? String ?? ""
+        }
+        var text = await readText()
+        if text.hasPrefix(GuideText.nothingChanged) {
+            // 有的界面反应慢半拍。
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            text = await readText()
+        }
         return .text("\(outcome). \(text)")
     }
+}
+
+private extension CGRect {
+    var center: CGPoint { CGPoint(x: midX, y: midY) }
 }

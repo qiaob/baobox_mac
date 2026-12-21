@@ -111,4 +111,17 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertTrue(try TypeArguments(["app": "Brave", "text": "a", "enter": true]).enter)
         XCTAssertThrowsError(try TypeArguments(["text": "a"]))
     }
+
+    func testClickTargetsAndCharacterKeys() throws {
+        XCTAssertEqual(try ClickArguments(["window": 5, "x": 10, "y": 20.5]).target, .spot(window: 5, CGPoint(x: 10, y: 20.5)))
+        XCTAssertThrowsError(try ClickArguments(["window": 5, "x": 10]))
+        XCTAssertEqual(try PressArguments(["app": "a", "keys": "up", "window": 7]).window, 7)
+        for (keys, isCharacter) in [("a", true), ("2", true), ("shift+a", true), ("cmd+a", false), ("return", false), ("up", false)] {
+            XCTAssertEqual(try GuideKey(parsing: keys).isCharacter, isCharacter, keys)
+        }
+        // 全屏 Brave：标签页 40、地址栏 75、网页 834，一条一条往上并。
+        let page = CGRect(x: 0, y: 148, width: 1512, height: 834), bar = CGRect(x: 0, y: 73, width: 1512, height: 75), tabs = CGRect(x: 0, y: 33, width: 1512, height: 40)
+        XCTAssertTrue(GuideGeometry.isToolbar(tabs, of: page.union(bar)))
+        XCTAssertFalse(GuideGeometry.isToolbar(CGRect(x: 0, y: 33, width: 1512, height: 151), of: page))
+    }
 }

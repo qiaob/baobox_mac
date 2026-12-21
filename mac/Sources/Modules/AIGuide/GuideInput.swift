@@ -7,16 +7,7 @@ enum GuideInput {
     /// 同一个 App 的另一扇窗、网页里后弹出来的遮罩盖住它时返回 false。
     static func hits(_ point: CGPoint, _ handle: AXUIElement) -> Bool {
         var pid: pid_t = 0
-        guard AXUIElementGetPid(handle, &pid) == .success else { return false }
-        // 别的 App 的窗口盖着：普通窗口，或者浮在上面的小窗（画中画之类；盖满屏幕的透明窗不算）。
-        // 不问系统级元素「这里是谁」：那里要是 Baobox 自己的窗口（宠物），会在后台线程跑到自己的界面代码里。
-        for window in WindowReader.screenWindows() where window.frame.contains(point) {
-            // 列表是从前到后的：先碰到它自己的，就没被盖住。
-            if window.pid == pid { break }
-            let isFloating = (1..<Int(CGWindowLevelForKey(.dockWindow))).contains(window.layer) && window.pid != AIGuideService.ownPID
-                && WindowReader.nearestScreen(to: window.frame).map { window.frame.width < $0.width * 0.9 || window.frame.height < $0.height * 0.9 } ?? false
-            if window.layer == 0 || isFloating { return false }
-        }
+        guard AXUIElementGetPid(handle, &pid) == .success, !isCovered(point, pid: pid) else { return false }
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(WindowReader.application(pid), Float(point.x), Float(point.y), &found) == .success, let found else { return false }
         AXUIElementSetMessagingTimeout(found, 0.5)
@@ -26,6 +17,24 @@ enum GuideInput {
               outer.insetBy(dx: -2, dy: -2).contains(inner),
               let window = WindowReader.window(of: found), let own = WindowReader.window(of: handle) else { return false }
         return CFEqual(window, own)
+    }
+
+    /// 按坐标点：那里最上面的就是这扇窗。
+    static func hits(_ point: CGPoint, pid: pid_t, windowID: Int) -> Bool {
+        !isCovered(point, pid: pid) && WindowReader.frontWindow(at: point, pid: pid) == windowID
+    }
+
+    private static func isCovered(_ point: CGPoint, pid: pid_t) -> Bool {
+        // 别的 App 的窗口盖着：普通窗口，或者浮在上面的小窗（画中画之类；盖满屏幕的透明窗不算）。
+        // 不问系统级元素「这里是谁」：那里要是 Baobox 自己的窗口（宠物），会在后台线程跑到自己的界面代码里。
+        for window in WindowReader.screenWindows() where window.frame.contains(point) {
+            // 列表是从前到后的：先碰到它自己的，就没被盖住。
+            if window.pid == pid { return false }
+            let isFloating = (1..<Int(CGWindowLevelForKey(.dockWindow))).contains(window.layer) && window.pid != AIGuideService.ownPID
+                && WindowReader.nearestScreen(to: window.frame).map { window.frame.width < $0.width * 0.9 || window.frame.height < $0.height * 0.9 } ?? false
+            if window.layer == 0 || isFloating { return true }
+        }
+        return true
     }
 
     /// 把 App 带到前台，并把这扇窗提到最上面。

@@ -71,20 +71,20 @@ enum WindowReader {
         }
     }
 
-    /// 屏幕上的这扇窗；全屏时拆出去的工具栏并进来。
-    static func window(_ id: Int, in windows: [ScreenWindow]) -> ScreenWindow? {
+    /// 屏幕上的这扇窗；全屏时拆出去的标签栏、工具栏并进来（Brave 是三扇叠着：标签页 40、地址栏 75、网页）。
+    static func window(_ id: Int, in windows: [ScreenWindow]) -> ScreenWindow? { joined(id, windows)?.window }
+
+    /// 截图时要放进去的窗：它自己，加上拆出去的那几条。
+    private static func pictureWindows(_ id: Int) -> [Int] { joined(id, screenWindows())?.ids ?? [id] }
+
+    private static func joined(_ id: Int, _ windows: [ScreenWindow]) -> (window: ScreenWindow, ids: [Int])? {
         guard let main = windows.first(where: { $0.id == id }) else { return nil }
-        guard let strip = toolbar(of: main, in: windows) else { return main }
-        return ScreenWindow(id: main.id, pid: main.pid, layer: main.layer, frame: main.frame.union(strip.frame), name: main.name)
-    }
-
-    private static func toolbar(of main: ScreenWindow, in windows: [ScreenWindow]) -> ScreenWindow? {
-        windows.first { $0.pid == main.pid && $0.layer == 0 && GuideGeometry.isToolbar($0.frame, of: main.frame) }
-    }
-
-    private static func pictureWindows(_ id: Int) -> [Int] {
-        let windows = screenWindows()
-        return [id] + (windows.first { $0.id == id }.flatMap { toolbar(of: $0, in: windows) }.map { [$0.id] } ?? [])
+        var frame = main.frame, ids = [id]
+        while let strip = windows.first(where: { $0.pid == main.pid && $0.layer == 0 && !ids.contains($0.id) && GuideGeometry.isToolbar($0.frame, of: frame) }) {
+            frame = frame.union(strip.frame)
+            ids.append(strip.id)
+        }
+        return (ScreenWindow(id: main.id, pid: main.pid, layer: main.layer, frame: frame, name: main.name), ids)
     }
 
     /// 这个 App 能读的窗口（普通层级、不太小），前到后，配上 AX 句柄。
@@ -108,6 +108,13 @@ enum WindowReader {
             }
     }
 
+    /// 键盘此刻归哪扇窗：App 自己报的焦点窗口；没报就取最前面的。
+    private static func front(_ windows: [(window: ScreenWindow, handle: AXUIElement, sure: Bool)], _ app: AXUIElement)
+        -> (window: ScreenWindow, handle: AXUIElement, sure: Bool)? {
+        let focused = element(copy(app, kAXFocusedWindowAttribute))
+        return windows.first { window in focused.map { CFEqual($0, window.handle) } ?? false } ?? windows.first
+    }
+
     private static func nearlyEqual(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 2 && abs(a.minY - b.minY) <= 2 && abs(a.width - b.width) <= 2 && abs(a.height - b.height) <= 2
     }
@@ -124,7 +131,7 @@ enum WindowReader {
     static func scan(pid: pid_t, windowID: Int?, query: String = "", screenshot: Bool = false) throws -> Scan {
         let app = application(pid)
         let windows = readableWindows(pid: pid, app: app)
-        guard let chosen = windowID.map({ id in windows.first { $0.window.id == id } }) ?? windows.first else {
+        guard let chosen = windowID.map({ id in windows.first { $0.window.id == id } }) ?? front(windows, app) else {
             let onScreen = screenWindows().contains { $0.pid == pid && $0.layer == 0 && (windowID == nil || $0.id == windowID) }
             throw onScreen ? Failure.unreadable : Failure.noWindow
         }
@@ -159,7 +166,8 @@ enum WindowReader {
 
     /// 只找密码框，别的都不看，所以能走得比清单远得多。没走完、或有元素没回话 = 说不准。
     private static func findSecureField(_ root: AXUIElement) -> ScreenshotAnswer {
-        let deadline = Date().addingTimeInterval(scanTime)
+        // 大网页（GitHub PR）一秒多走不完，走不完就只能说「不确定」。
+        let deadline = Date().addingTimeInterval(5)
         var stack = [root]
         var seen = 0
         while let handle = stack.popLast() {
@@ -352,6 +360,51 @@ enum WindowReader {
     }
 
     static func window(of element: AXUIElement) -> AXUIElement? { self.element(copy(element, kAXWindowAttribute)) }
+
+    /// 这个 App 最前面的窗口。
+    static func frontWindow(pid: pid_t) -> (id: Int, title: String?)? {
+        let app = application(pid)
+        return front(readableWindows(pid: pid, app: app), app).map { ($0.window.id, string(copy($0.handle, kAXTitleAttribute))) }
+    }
+
+    static func handle(ofWindow id: Int, pid: pid_t) -> AXUIElement? {
+        readableWindows(pid: pid, app: application(pid)).first { $0.window.id == id }?.handle
+    }
+
+    /// 这个点上最前面的、读得到的窗口是哪扇。
+    static func frontWindow(at point: CGPoint, pid: pid_t) -> Int? {
+        readableWindows(pid: pid, app: application(pid)).first { $0.window.frame.contains(point) }?.window.id
+    }
+
+    /// 这个点上的东西叫什么：它自己没名字就看外面几层。
+    static func name(at point: CGPoint, pid: pid_t) -> (name: String?, role: String) {
+        var found: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &found) == .success else { return (nil, "") }
+        var role = ""
+        for _ in 0..<4 {
+            guard let handle = found, let node = Node(handle), node.role != "AXWebArea", node.role != kAXWindowRole as String else { break }
+            if role.isEmpty { role = node.role }
+            if let name = node.name { return (name, node.role) }
+            found = element(copy(handle, kAXParentAttribute))
+        }
+        return (nil, role)
+    }
+
+    /// 最前面那扇窗里的网页还在加载。不是网页、说不清的都当加载完了。
+    static func isLoading(pid: pid_t) -> Bool {
+        let app = application(pid)
+        guard let window = front(readableWindows(pid: pid, app: app), app)?.handle else { return false }
+        var queue = [window], seen = 0
+        while !queue.isEmpty, seen < 300 {
+            let node = queue.removeFirst()
+            seen += 1
+            if string(copy(node, kAXRoleAttribute)) == "AXWebArea" {
+                return copy(node, "AXLoaded") as? Bool == false || copy(node, "AXElementBusy") as? Bool == true
+            }
+            queue += elements(copy(node, kAXChildrenAttribute))
+        }
+        return false
+    }
 
     /// `inner` 就是 `outer`，或者在它里面。到 App 那一层为止。
     static func contains(_ outer: AXUIElement, _ inner: AXUIElement) -> Bool {

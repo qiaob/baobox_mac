@@ -13,6 +13,9 @@ struct GuideKey: Equatable {
 
     var hasModifier: Bool { command || option || control }
 
+    /// 单独按下去会打出一个字的键。
+    var isCharacter: Bool { !hasModifier && name.count == 1 }
+
     var text: String {
         ([control ? "ctrl" : nil, option ? "opt" : nil, shift ? "shift" : nil, command ? "cmd" : nil].compactMap { $0 } + [name])
             .joined(separator: "+")

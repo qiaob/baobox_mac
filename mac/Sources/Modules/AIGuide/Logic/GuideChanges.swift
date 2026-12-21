@@ -44,6 +44,8 @@ struct GuideChanges<Key: Hashable> {
 }
 
 extension GuideText {
+    static let nothingChanged = "Nothing changed"
+
     /// `elements` 是合并后的，nil = 没了。
     static func changes<Key>(_ changes: GuideChanges<Key>, snapshot: Int, windowID: Int, title: String?, window: CGRect,
                              elements: [GuideElement?], goneNames: [String]) -> String {
@@ -60,7 +62,7 @@ extension GuideText {
             let names = goneNames.prefix(8).map { "\"\(oneLine($0, limit: 40))\"" }.joined(separator: ", ")
             lines.append("Gone: " + names + (goneNames.count > 8 ? " and \(goneNames.count - 8) more" : ""))
         }
-        if lines.count == 1 { return "Nothing changed in the text of window \(windowID). If you expected a change, it may still be loading: look again." }
+        if lines.count == 1 { return "\(nothingChanged) in the text of window \(windowID). If you expected a change, it may still be loading: look again." }
         return lines.joined(separator: "\n")
     }
 }

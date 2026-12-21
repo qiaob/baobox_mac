@@ -115,12 +115,15 @@ private struct AIGuideHandler: MCPToolHandler {
         ],
         [
             "name": "click",
-            "description": "Click an element for the user. Returns what changed in the window. May wait for the user to allow it.",
+            "description": "Click an element for the user: give element, or window with x and y for things without an id (games, charts). Returns what changed in the window. May wait for the user to allow it.",
             "inputSchema": ["type": "object", "properties": [
                 "element": element,
+                "window": ["type": "integer", "description": "Window number, when clicking by coordinates."],
+                "x": ["type": "number", "description": "Points from the window's left edge."],
+                "y": ["type": "number", "description": "Points from the window's top edge."],
                 "button": ["type": "string", "enum": ["left", "right"], "description": "Default left."],
                 "double": ["type": "boolean", "description": "Double-click. Default false."],
-            ], "required": ["element"]],
+            ]],
         ],
         [
             "name": "type",
@@ -128,6 +131,7 @@ private struct AIGuideHandler: MCPToolHandler {
             "inputSchema": ["type": "object", "properties": [
                 "element": element,
                 "app": ["type": "string", "description": "Instead of element: type at the cursor in this app."],
+                "window": ["type": "integer", "description": "With app: the window it must go to."],
                 "text": ["type": "string"],
                 "enter": ["type": "boolean", "description": "Press return afterwards. Default false."],
                 "replace": ["type": "boolean", "description": "Replace what is in the field instead of inserting. Default false."],
@@ -135,10 +139,11 @@ private struct AIGuideHandler: MCPToolHandler {
         ],
         [
             "name": "press",
-            "description": "Press keys in an app: one key like cmd+t or return, or up to 20 separated by spaces, like \"down down return\".",
+            "description": "Press keys in an app: one key like cmd+t or return, or up to 20 separated by spaces, like \"down down return\". For shortcuts and navigation; enter text with type.",
             "inputSchema": ["type": "object", "properties": [
                 "app": ["type": "string", "description": "App name or bundle id."],
                 "keys": ["type": "string"],
+                "window": ["type": "integer", "description": "The window the keys must go to; it is brought to the front. Default: the app's front window, if you have read it."],
             ], "required": ["app", "keys"]],
         ],
         [
@@ -155,7 +160,7 @@ private struct AIGuideHandler: MCPToolHandler {
     private static let pointingTools: [[String: Any]] = [
         [
             "name": "look",
-            "description": "Read what is in a window of an app on this Mac: buttons, fields, links, text and menu items, each with an id like s3e12 that point accepts. Without app, only lists which apps are open. app=com.apple.dock gives the Dock icons, for opening an app. The user is asked for permission the first time you look at an app. Closed menu items come as paths without a position.",
+            "description": "Read what is in a window of an app on this Mac: buttons, fields, links, text and menu items, each with an id like s3e12 that point accepts. Without app, only lists which apps are open. app=com.apple.dock gives the Dock icons, for opening an app. The user is asked for permission the first time you look at an app. Closed menu items are only listed when they match query, as paths without a position.",
             "inputSchema": ["type": "object", "properties": [
                 "app": ["type": "string", "description": "App name or bundle id, e.g. Notes or com.apple.Notes. Leave out to list apps."],
                 "window": ["type": "integer", "description": "Window number from an earlier look. Default: the app's front window."],

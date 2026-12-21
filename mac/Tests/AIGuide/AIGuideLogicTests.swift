@@ -19,8 +19,9 @@ final class AIGuideLogicTests: XCTestCase {
                                         elements: elements, menus: [GuideMenuPath(path: ["File", "Export"], enabled: true)]))
         XCTAssertTrue(text.contains("s7e1 button \"Share 'x'\" at 40,10 40x28"), text)
         XCTAssertFalse(text.contains("hunter2"))
-        XCTAssertTrue(text.contains("s7e3 button unnamed offscreen (the user must scroll to it) disabled"))
-        XCTAssertTrue(text.contains("File > Export"))
+        XCTAssertTrue(text.contains("s7e3 button unnamed offscreen (scroll to it) disabled"), text)
+        // 没展开的菜单项只有搜到才列（里面有历史记录、书签）。
+        XCTAssertTrue(text.contains("(1 closed menu items are not listed") && !text.contains("File > Export"), text)
     }
 
     func testQueryKeepsOriginalNumbers() {
@@ -31,6 +32,8 @@ final class AIGuideLogicTests: XCTestCase {
         XCTAssertFalse(text.contains("s1e1 "))
         XCTAssertTrue(text.contains("s1e2 button \"Save\""))
         XCTAssertTrue(text.contains("s1e3 "))
+        snapshot.menus = [GuideMenuPath(path: ["File", "Save"], enabled: true), GuideMenuPath(path: ["File", "Export"], enabled: true)]
+        XCTAssertTrue(GuideText.list(snapshot).contains("File > Save") && !GuideText.list(snapshot).contains("File > Export"))
         snapshot.query = "zzz"
         XCTAssertTrue(GuideText.list(snapshot).contains("No element matches \"zzz\""))
     }

@@ -3,12 +3,25 @@ import Foundation
 
 /// 操作类工具的参数（docs/ai-guide/ACTIONS.md §1）。
 struct ClickArguments: Equatable {
-    let element: GuideElementID
+    enum Target: Equatable {
+        case element(GuideElementID)
+        /// 没有元素可点的地方（游戏、图表）：相对窗口左上角，单位点。
+        case spot(window: Int, CGPoint)
+    }
+
+    let target: Target
     let right: Bool
     let double: Bool
 
     init(_ raw: [String: Any]) throws {
-        element = try GuideArguments.element(raw)
+        if raw["element"] == nil, let window = GuideArguments.integer(raw["window"]) {
+            guard let x = GuideArguments.number(raw["x"]), let y = GuideArguments.number(raw["y"]) else {
+                throw GuideArgumentError(message: "with window, also give x and y (points from the window's top-left corner)")
+            }
+            target = .spot(window: window, CGPoint(x: x, y: y))
+        } else {
+            target = .element(try GuideArguments.element(raw))
+        }
         right = GuideArguments.text(raw["button"])?.lowercased() == "right"
         double = raw["double"] as? Bool ?? false
         guard !(right && double) else { throw GuideArgumentError(message: "double only works with the left button") }
@@ -25,6 +38,8 @@ struct TypeArguments: Equatable {
     }
 
     let target: Target
+    /// 只打进这扇窗（和 `app` 一起用）。
+    let window: Int?
     let text: String
     /// 打完按回车。
     let enter: Bool
@@ -37,6 +52,7 @@ struct TypeArguments: Equatable {
         } else {
             target = .element(try GuideArguments.element(raw))
         }
+        window = GuideArguments.integer(raw["window"])
         enter = raw["enter"] as? Bool ?? false
         // 换行、制表符留着，别的控制字符不要。
         let text = String(String.UnicodeScalarView((raw["text"] as? String ?? "").replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars
@@ -50,11 +66,14 @@ struct TypeArguments: Equatable {
 
 struct PressArguments: Equatable {
     let app: String
+    /// 只按给这扇窗；不给 = 最前面那扇。
+    let window: Int?
     let keys: [GuideKey]
 
     init(_ raw: [String: Any]) throws {
         guard let app = GuideArguments.text(raw["app"]) else { throw GuideArgumentError(message: "app is required") }
         self.app = app
+        window = GuideArguments.integer(raw["window"])
         keys = try GuideKey.sequence(raw["keys"] as? String ?? "")
     }
 }

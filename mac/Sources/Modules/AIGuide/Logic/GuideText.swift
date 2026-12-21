@@ -63,7 +63,10 @@ enum GuideText {
         }
 
         let paths = snapshot.menus.filter { query.isEmpty || $0.text.lowercased().contains(query) }
-        if !paths.isEmpty {
+        if query.isEmpty, !paths.isEmpty {
+            // 菜单里有历史记录、书签这些：没问到就不给，也省字数。
+            lines.append("(\(paths.count) closed menu items are not listed; look with query to find one, e.g. query=\"export\")")
+        } else if !paths.isEmpty {
             lines.append("Closed menu items (no position yet: point at the first part in the menu bar, then look again once it is open):")
             lines += paths.prefix(maxMenuPaths).map { oneLine($0.text, limit: 160) }
             if paths.count > maxMenuPaths { lines.append("(\(paths.count - maxMenuPaths) more menu items; use query)") }
@@ -92,7 +95,7 @@ enum GuideText {
         }
         switch element.place {
         case .window: parts.append(position(element.frameCG, window: window))
-        case .offscreen: parts.append("offscreen (the user must scroll to it)")
+        case .offscreen: parts.append("offscreen (scroll to it)")
         case .menuBar: parts.append("in the menu bar")
         case .openMenu: parts.append("in the open menu")
         case .dock: parts.append("in the Dock")
