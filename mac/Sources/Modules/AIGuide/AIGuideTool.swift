@@ -10,13 +10,17 @@ final class AIGuideTool: ToolModule {
 
     func submenuItems() -> [NSMenuItem] {
         let server = AIGuideServer.shared
-        let toggle = ClosureMenuItem(title: L("aiguide.menu.enabled")) { server.setEnabled(!server.isRunning) }
-        toggle.state = server.isRunning ? .on : .off
-        var items: [NSMenuItem] = [toggle]
+        let look = ClosureMenuItem(title: L("aiguide.menu.enabled")) { server.setEnabled(!server.isRunning) }
+        look.state = server.isRunning ? .on : .off
+        var items: [NSMenuItem] = [look]
+        // 看都不让看，就谈不上操作：置灰，开关本身的状态照旧显示。
+        let act: NSMenuItem = server.isRunning
+            ? ClosureMenuItem(title: L("aiguide.settings.actions")) { AIGuideService.shared.setActionsEnabled(!AIGuideService.actionsEnabled) }
+            : NSMenuItem(title: L("aiguide.settings.actions"), action: nil, keyEquivalent: "")
+        act.state = AIGuideService.actionsEnabled ? .on : .off
+        items.append(act)
         if GuideOverlay.shared.isShowing {
             items.append(ClosureMenuItem(title: L("aiguide.menu.clear")) { GuideOverlay.shared.clear() })
-        } else {
-            items.append(NSMenuItem(title: L("aiguide.menu.clear"), action: nil, keyEquivalent: ""))
         }
         return items
     }

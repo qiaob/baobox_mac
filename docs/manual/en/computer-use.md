@@ -24,7 +24,7 @@ view, it asks you to scroll back.
 
 ## Let AI act for you
 
-In Settings → Computer Use, turn on **Let AI click and type** (off by default) and restart the AI's session. It can then
+In Settings → Computer Use, or in the menu, turn on **Let AI click and type** (off by default) and restart the AI's session. It can then
 click, type, press keys, scroll and open apps for you.
 
 - The first time for each app you are asked: **Don't Allow / Allow for 1 Hour**
