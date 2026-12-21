@@ -260,12 +260,14 @@ final class AIGuideService: ObservableObject {
                 text.notes.append("No \(wanted): Baobox could not make sure that the window has no password field.")
             } else if !arguments.screenshot, let found = await Self.pictureText(scan) {
                 picture = found
-            } else if arguments.screenshot, let shot = await Self.screenshot(windowID: scan.window.id, size: Self.pictureFrame(scan).size) {
+            } else if arguments.screenshot, let shot = await Self.screenshot(scan) {
                 image = shot.data
                 let factor = shot.pointsPerPixel
                 text.notes.append(factor == 1 ? "The screenshot is 1 pixel per point, so its pixel positions are the coordinates point expects."
                     : "The screenshot is scaled down: multiply its pixel positions by \(String(format: "%.3f", factor)) to get points.")
-                if scan.toolbarHeight > 0 { text.notes.append("It leaves out the toolbar: then add \(Int(scan.toolbarHeight)) to y.") }
+                if shot.origin != .zero {
+                    text.notes.append("It only shows the part of the window that is on screen: then add \(Int(shot.origin.x)) to x and \(Int(shot.origin.y)) to y.")
+                }
             } else {
                 text.notes.append("No \(wanted): Baobox could not capture the window (it may lack the \(Permissions.screenRecordingName) permission).")
             }
@@ -300,20 +302,13 @@ final class AIGuideService: ObservableObject {
                                  elements: snapshot.items.map { $0?.element }, goneNames: goneNames)
     }
 
-    /// 截图对应的那块（不含全屏时拆出去的工具栏）。
-    private static func pictureFrame(_ scan: WindowReader.Scan) -> CGRect {
-        let frame = scan.window.frame
-        return CGRect(x: frame.minX, y: frame.minY + scan.toolbarHeight, width: frame.width, height: frame.height - scan.toolbarHeight)
-    }
-
     /// 在本机认窗口画面上的字，每行一段：文字 + 相对窗口左上角的位置。图不出这台电脑。
     private static func pictureText(_ scan: WindowReader.Scan) async -> [String]? {
-        guard Permissions.hasScreenRecording, let id = CGWindowID(exactly: scan.window.id),
-              let image = try? await CaptureEngine.capture(.window(id)) else { return nil }
-        let size = pictureFrame(scan).size, top = scan.toolbarHeight
+        guard let shot = await GuideCapture.capture(windows: scan.pictureWindows, frame: scan.window.frame) else { return nil }
+        let size = shot.frame.size, left = shot.frame.minX - scan.window.frame.minX, top = shot.frame.minY - scan.window.frame.minY
         return await inBackground {
-            TextRecognizer.pieces(image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages).prefix(200).map { piece in
-                "\"\(GuideText.oneLine(piece.text, limit: GuideText.maxValueLength))\" at \(Int(piece.box.minX * size.width)),\(Int(piece.box.minY * size.height + top)) "
+            TextRecognizer.pieces(shot.image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages).prefix(200).map { piece in
+                "\"\(GuideText.oneLine(piece.text, limit: GuideText.maxValueLength))\" at \(Int(piece.box.minX * size.width + left)),\(Int(piece.box.minY * size.height + top)) "
                     + "\(Int(piece.box.width * size.width))x\(Int(piece.box.height * size.height))"
             }
         }
@@ -379,11 +374,12 @@ final class AIGuideService: ObservableObject {
     }
 
     /// 截窗口，缩到一点一像素，JPEG。
-    private static func screenshot(windowID: Int, size: CGSize) async -> (data: Data, pointsPerPixel: CGFloat)? {
-        guard Permissions.hasScreenRecording, let id = CGWindowID(exactly: windowID),
-              let image = try? await CaptureEngine.capture(.window(id)) else { return nil }
-        let target = GuideGeometry.imageSize(window: size)
-        return await inBackground { () -> (data: Data, pointsPerPixel: CGFloat)? in
+    private static func screenshot(_ scan: WindowReader.Scan) async -> (data: Data, pointsPerPixel: CGFloat, origin: CGPoint)? {
+        guard let shot = await GuideCapture.capture(windows: scan.pictureWindows, frame: scan.window.frame) else { return nil }
+        let image = shot.image
+        let origin = CGPoint(x: shot.frame.minX - scan.window.frame.minX, y: shot.frame.minY - scan.window.frame.minY)
+        let target = GuideGeometry.imageSize(window: shot.frame.size)
+        return await inBackground { () -> (data: Data, pointsPerPixel: CGFloat, origin: CGPoint)? in
             guard let context = CGContext(data: nil, width: Int(target.size.width), height: Int(target.size.height), bitsPerComponent: 8,
                                           bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -395,7 +391,7 @@ final class AIGuideService: ObservableObject {
             guard let scaled = context.makeImage(),
                   let data = NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.75])
             else { return nil }
-            return (data, target.pointsPerPixel)
+            return (data, target.pointsPerPixel, origin)
         }
     }
 

@@ -42,8 +42,8 @@ enum WindowReader {
         /// 能不能截图：有密码框、没找完、或分不清是哪扇窗时不给。
         let screenshot: ScreenshotAnswer
         let otherWindows: [(id: Int, title: String?)]
-        /// 全屏时拆出去的工具栏有多高：截图里没有它，窗口坐标从它的顶上算起。
-        var toolbarHeight: CGFloat = 0
+        /// 截图时要放进去的窗：它自己，加上全屏时拆出去的工具栏。
+        var pictureWindows: [Int] = []
     }
 
     enum ScreenshotAnswer { case allowed, passwordField, unsure }
@@ -74,8 +74,17 @@ enum WindowReader {
     /// 屏幕上的这扇窗；全屏时拆出去的工具栏并进来。
     static func window(_ id: Int, in windows: [ScreenWindow]) -> ScreenWindow? {
         guard let main = windows.first(where: { $0.id == id }) else { return nil }
-        guard let strip = windows.first(where: { $0.pid == main.pid && $0.layer == 0 && GuideGeometry.isToolbar($0.frame, of: main.frame) }) else { return main }
+        guard let strip = toolbar(of: main, in: windows) else { return main }
         return ScreenWindow(id: main.id, pid: main.pid, layer: main.layer, frame: main.frame.union(strip.frame), name: main.name)
+    }
+
+    private static func toolbar(of main: ScreenWindow, in windows: [ScreenWindow]) -> ScreenWindow? {
+        windows.first { $0.pid == main.pid && $0.layer == 0 && GuideGeometry.isToolbar($0.frame, of: main.frame) }
+    }
+
+    private static func pictureWindows(_ id: Int) -> [Int] {
+        let windows = screenWindows()
+        return [id] + (windows.first { $0.id == id }.flatMap { toolbar(of: $0, in: windows) }.map { [$0.id] } ?? [])
     }
 
     /// 这个 App 能读的窗口（普通层级、不太小），前到后，配上 AX 句柄。
@@ -145,7 +154,7 @@ enum WindowReader {
                     truncated: walker.truncated, screenshot: answer,
                     otherWindows: windows.filter { $0.window.id != chosen.window.id }
                         .map { ($0.window.id, string(copy($0.handle, kAXTitleAttribute))) },
-                    toolbarHeight: screenWindows().first { $0.id == chosen.window.id }.map { $0.frame.minY - chosen.window.frame.minY } ?? 0)
+                    pictureWindows: pictureWindows(chosen.window.id))
     }
 
     /// 只找密码框，别的都不看，所以能走得比清单远得多。没走完、或有元素没回话 = 说不准。
