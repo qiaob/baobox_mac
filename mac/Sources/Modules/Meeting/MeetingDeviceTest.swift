@@ -86,7 +86,7 @@ final class MeetingDeviceTest: ObservableObject {
     private func record(run: Int) async {
         guard await Self.microphoneAllowed() else {
             guard run == generation else { return }
-            phase = .failed(L("meeting.selfTest.micDenied"))
+            phase = .failed(L("meeting.selfTest.micDenied \(Permissions.privacyPath(L("dictation.permission.microphone")))"))
             return
         }
         guard run == generation else { return }

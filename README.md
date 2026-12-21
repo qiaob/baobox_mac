@@ -365,6 +365,9 @@ Onboarding asks for two permissions:
 > Baobox** for it to take effect. Both the onboarding window and the settings page offer a
 > one-click restart.
 
+macOS 27 renamed Accessibility, and from 27.3 you add Baobox yourself; see
+[what the permissions are called](docs/manual/en/privacy-and-data.md#what-the-permissions-are-called-in-system-settings).
+
 Skipping is fine — you can grant them later under Settings → General → Permissions.
 Microphone and speech recognition are only requested when you use them: recording, subtitles
 and interpreting, meeting notes, or dictation. Calendar access is only requested when you turn

@@ -28,7 +28,7 @@ final class MenuBarActions: ObservableObject {
     func setHidden(_ hidden: Bool, itemID: String) async -> Bool {
         guard !busy, spacer.isInstalled else { return false }
         guard Permissions.hasAccessibility else {
-            Self.toast(L("menubar.toast.needAccessibility"))
+            Self.toast(L("menubar.toast.needAccessibility \(Permissions.accessibilityName)"))
             return false
         }
         busy = true
@@ -64,7 +64,7 @@ final class MenuBarActions: ObservableObject {
     func open(itemID: String) async {
         guard !busy else { return }
         guard Permissions.hasAccessibility else {
-            Self.toast(L("menubar.toast.needAccessibility"))
+            Self.toast(L("menubar.toast.needAccessibility \(Permissions.accessibilityName)"))
             return
         }
         guard let first = scanner.items.first(where: { $0.id == itemID }) else { return }

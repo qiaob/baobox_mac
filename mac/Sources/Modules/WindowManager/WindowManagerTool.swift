@@ -35,9 +35,8 @@ final class WindowManagerTool: ToolModule {
         var items: [NSMenuItem] = []
 
         if !AXIsProcessTrusted() {
-            // 该弹窗自带「打开系统设置」按钮，不再额外拉起系统设置（两窗口会抢焦点）。
-            let notice = ClosureMenuItem(title: L("windowmanager.menu.needAX")) {
-                Permissions.promptAccessibility()
+            let notice = ClosureMenuItem(title: L("windowmanager.menu.needAX \(Permissions.accessibilityName)")) {
+                Permissions.requestAccessibility(.button)
             }
             items.append(notice)
             items.append(.separator())
@@ -99,7 +98,7 @@ final class WindowManagerTool: ToolModule {
         guard AXIsProcessTrusted() else {
             if !didPromptAccessibility {
                 didPromptAccessibility = true
-                Permissions.promptAccessibility()
+                Permissions.requestAccessibility(.passive)
             }
             return false
         }

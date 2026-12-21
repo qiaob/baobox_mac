@@ -275,7 +275,7 @@ final class LearnShadowing: ObservableObject {
 
     private func start(tokens: [LearnToken], language: TranslationLanguage) async {
         guard await Self.ensurePermissions() else {
-            phase = .failed(L("selectiontranslate.learn.shadowPermission"))
+            phase = .failed(L("selectiontranslate.learn.shadowPermission \(Permissions.privacyPath)"))
             return
         }
         guard let recognizer = DictationRecognizer.recognizer(for: language), recognizer.isAvailable else {

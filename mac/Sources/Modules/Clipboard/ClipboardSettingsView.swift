@@ -155,7 +155,7 @@ struct ClipboardSettingsView: View {
                         .foregroundStyle(.secondary)
                         .padding(.leading, 14)
                     if !Permissions.hasAccessibility {
-                        Text("clipboard.settings.snippetNeedsAX")
+                        Text("clipboard.settings.snippetNeedsAX \(Permissions.privacyPath(Permissions.accessibilityName))")
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .padding(.leading, 14)

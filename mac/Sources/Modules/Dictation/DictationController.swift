@@ -564,14 +564,13 @@ final class DictationController: ObservableObject {
     private func postAccessibilityGuide() {
         NotifyCenter.shared.post(Notice(
             source: Self.source, level: .bubble, title: L("dictation.toast.noAXTitle"),
-            body: L("dictation.toast.noAXBody"),
+            body: L("dictation.toast.noAXBody \(Permissions.accessibilityName)"),
             actions: [.init(id: "grant", label: L("dictation.toast.grant"), role: .primary)],
             dedupeKey: "noAccessibility", icon: "mic.fill"
         )) { action in
             guard action == "grant" else { return }
             // 首次会弹系统窗并把 App 登记进列表（同剪贴板回填粘贴）。
-            Permissions.promptAccessibility()
-            Permissions.openSystemSettings(pane: .accessibility)
+            Permissions.requestAccessibility(.buttonOpeningSettings)
         }
     }
 

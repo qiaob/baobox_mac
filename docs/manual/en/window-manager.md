@@ -6,8 +6,8 @@ Menu bar → **Window Manager**. Moves and resizes the **frontmost window**: hal
 maximize, center, across displays, restore — 13 actions, all bindable.
 
 Requires **Accessibility** permission, since it manipulates other apps' windows. Without it
-the menu shows "Accessibility permission required (click to enable)", which jumps straight
-to System Settings.
+the menu shows "Accessibility permission required (click to enable)" (with
+[the new name](privacy-and-data.md#what-the-permissions-are-called-in-system-settings) on macOS 27); click it to grant the permission.
 
 ## The 13 actions and their default bindings
 

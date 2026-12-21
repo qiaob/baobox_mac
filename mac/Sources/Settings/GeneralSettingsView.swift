@@ -90,7 +90,7 @@ struct GeneralSettingsView: View {
     private var screenRecordingRow: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("permission.screenRecording")
+                Text(verbatim: Permissions.screenRecordingName)
                 Text("settings.general.screenRecording.desc")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -134,7 +134,7 @@ struct GeneralSettingsView: View {
     private var accessibilityRow: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("permission.accessibility")
+                Text(verbatim: Permissions.accessibilityName)
                 Text("permission.accessibility.desc")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -145,8 +145,7 @@ struct GeneralSettingsView: View {
                     .foregroundStyle(.green)
                     .font(.callout)
             } else {
-                // 该弹窗自带「打开系统设置」按钮，不再额外拉起系统设置（两个窗口会抢焦点）。
-                Button("common.goEnable") { Permissions.promptAccessibility() }
+                Button("common.goEnable") { Permissions.requestAccessibility(.button) }
             }
         }
     }

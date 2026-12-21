@@ -140,7 +140,7 @@ final class SelectionTranslateController {
     /// manual 为 false 时只走 AX，取不到就安静地什么都不做（自动弹出另有一套判断，见 `handleMouseUp`）。
     private func acquireSelection(manual: Bool, then completion: @escaping (SelectionTextResult) -> Void) {
         guard Permissions.hasAccessibility else {
-            if manual { Permissions.promptAccessibility() }
+            if manual { Permissions.requestAccessibility(.passive) }
             return
         }
         if let result = SelectionText.fetchViaAccessibility() {
@@ -204,7 +204,7 @@ final class SelectionTranslateController {
     func translateRegion() {
         guard Permissions.hasScreenRecording else {
             Permissions.requestScreenRecording()
-            showNotice(L("selectiontranslate.panel.needsScreenRecording"))
+            showNotice(L("selectiontranslate.panel.needsScreenRecording \(Permissions.screenRecordingName)"))
             return
         }
         panel.hide()

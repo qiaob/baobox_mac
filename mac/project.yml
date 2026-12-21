@@ -180,6 +180,7 @@ targets:
       - path: Sources/Modules/ClaudeCode/ClaudeSessionMarkdown.swift
       - path: Sources/Modules/AITools/CodexSessionMarkdown.swift
       - path: Sources/Core/TextInsertionPolicy.swift
+      - path: Sources/Core/Permissions/SystemPermissionNaming.swift
       - path: Sources/Core/EventFile
       - path: Sources/Core/QuickSwitch/QuickSwitchLogic.swift
       - path: Sources/Core/MeetingEngine

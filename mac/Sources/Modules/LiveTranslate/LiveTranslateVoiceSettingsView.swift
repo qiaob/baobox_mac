@@ -86,7 +86,7 @@ struct LiveTranslateVoiceSection: View {
                     }
                 }
                 .buttonStyle(.link)
-                Text("livetranslate.voice.feedbackHelp")
+                Text("livetranslate.voice.feedbackHelp \(Permissions.accessibilitySettingsPageName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

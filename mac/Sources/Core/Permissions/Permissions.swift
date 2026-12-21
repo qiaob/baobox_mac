@@ -85,16 +85,60 @@ enum Permissions {
         AXIsProcessTrusted()
     }
 
-    /// 触发系统"辅助功能"授权弹窗。
-    ///
-    /// 该弹窗自带「打开系统设置」按钮，**调用方不要再额外调 `openSystemSettings`** ——
-    /// 两个窗口会互相抢焦点。
+    /// 请求辅助功能授权的唯一入口：系统弹窗、打开系统设置、27.3 起的步骤小窗，该做哪几样按系统版本和来源定
+    /// （`AccessibilityRequestPlan`，docs/permissions/DESIGN.md §2）。
+    @MainActor
+    static func requestAccessibility(_ source: AccessibilityRequestSource) {
+        let plan = AccessibilityRequestPlan(source: source, era: accessibilityEra, promptedBefore: didPromptAccessibility)
+        promptAccessibility()
+        if plan.opensSettings { openSystemSettings(pane: .accessibility) }
+        if plan.showsGuide { AccessibilityGuideWindow.shared.show() }
+    }
+
+    @MainActor private static var didPromptAccessibility = false
+
+    /// 触发系统授权弹窗，并把本 App 登记成「请求过」（27.3 起「+」的菜单里才列得出它）。
     ///
     /// 直接用字符串键 "AXTrustedCheckOptionPrompt"（即 kAXTrustedCheckOptionPrompt 的取值），
     /// 规避不同 SDK 下该常量 Unmanaged<CFString> / CFString 导入差异带来的编译问题。
-    static func promptAccessibility() {
+    @MainActor
+    private static func promptAccessibility() {
+        didPromptAccessibility = true
         let options: [String: Bool] = ["AXTrustedCheckOptionPrompt": true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    // MARK: 系统设置里的名字与路径（随系统版本变，文案里不要写死）
+
+    private static let osVersion = ProcessInfo.processInfo.operatingSystemVersion
+
+    static let accessibilityEra = AccessibilityPermissionEra(osVersion)
+
+    /// 辅助功能这项授权在这台 Mac 的系统设置里叫什么。
+    static var accessibilityName: String {
+        switch accessibilityEra {
+        case .accessibility: return L("permission.accessibility")
+        case .deviceControl: return L("permission.accessibility.deviceControl")
+        case .protectionOverride: return L("permission.accessibility.override")
+        }
+    }
+
+    /// 屏幕录制这项授权在这台 Mac 的系统设置里叫什么。
+    static var screenRecordingName: String {
+        osVersion.majorVersion >= 15 ? L("permission.screenRecording.withAudio") : L("permission.screenRecording")
+    }
+
+    /// 「系统设置 › 隐私与安全」。
+    static var privacyPath: String {
+        L("permission.path.privacy \(osVersion.majorVersion >= 27 ? L("permission.privacyPane.v27") : L("permission.privacyPane"))")
+    }
+
+    /// 「系统设置 › 隐私与安全 › <某项>」。
+    static func privacyPath(_ item: String) -> String { "\(privacyPath) › \(item)" }
+
+    /// 系统设置里的「辅助功能」**页面**（下载音色在那儿），和上面的授权是两回事：27 的简体中文里叫「无障碍」。
+    static var accessibilitySettingsPageName: String {
+        osVersion.majorVersion >= 27 ? L("permission.accessibilityPage.v27") : L("permission.accessibility")
     }
 
     static func openSystemSettings(pane: Pane) {

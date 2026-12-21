@@ -77,15 +77,14 @@ struct MenuBarSettingsView: View {
                 }
 
                 Section("settings.general.permissionSection") {
-                    permissionRow(title: "permission.screenRecording", detail: "menubar.settings.screenDesc",
+                    permissionRow(title: Permissions.screenRecordingName, detail: "menubar.settings.screenDesc",
                                   granted: hasScreenRecording) {
                         Permissions.requestScreenRecording()
                         Permissions.openSystemSettings(pane: .screenRecording)
                     }
-                    permissionRow(title: "permission.accessibility", detail: "menubar.settings.axDesc",
+                    permissionRow(title: Permissions.accessibilityName, detail: "menubar.settings.axDesc",
                                   granted: hasAccessibility) {
-                        Permissions.promptAccessibility()
-                        Permissions.openSystemSettings(pane: .accessibility)
+                        Permissions.requestAccessibility(.buttonOpeningSettings)
                     }
                 }
             }
@@ -137,11 +136,11 @@ struct MenuBarSettingsView: View {
         )
     }
 
-    private func permissionRow(title: LocalizedStringKey, detail: LocalizedStringKey, granted: Bool,
+    private func permissionRow(title: String, detail: LocalizedStringKey, granted: Bool,
                                enable: @escaping () -> Void) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(verbatim: title)
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)

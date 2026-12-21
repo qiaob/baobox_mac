@@ -15,7 +15,7 @@ final class KeyboardNavTool: ToolModule {
         var items: [NSMenuItem] = []
         if !Permissions.hasAccessibility {
             // 未授权：一条置灰引导（action = nil 自动置灰）。
-            items.append(NSMenuItem(title: L("keyboardnav.menu.needAccessibility"),
+            items.append(NSMenuItem(title: L("keyboardnav.menu.needAccessibility \(Permissions.accessibilityName)"),
                                     action: nil, keyEquivalent: ""))
         }
         items.append(ClosureMenuItem(title: L("keyboardnav.menu.click"), hotkeyID: "keyboardnav.click") {
@@ -71,7 +71,7 @@ private struct KeyboardNavSettingsView: View {
                 Text("keyboardnav.settings.continuousHelp")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("keyboardnav.settings.hint")
+                Text("keyboardnav.settings.hint \(Permissions.accessibilityName)")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
