@@ -187,21 +187,10 @@ enum CodexEnv {
         return result.sorted { $0.name < $1.name }
     }
 
-    /// 从段头 `[mcp_servers.<name>]` 解析服务器名；非该前缀返回 nil。
+    /// 从段头 `[mcp_servers.<name>]` 解析服务器名；别的段、它的子段（`.http_headers` / `.env`）返回 nil。
     private static func mcpServerName(fromHeader header: String) -> String? {
-        guard header.hasPrefix("["), header.hasSuffix("]") else { return nil }
-        let inner = String(header.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
-        let prefix = "mcp_servers."
-        guard inner.hasPrefix(prefix) else { return nil }
-        var name = String(inner.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-        // 去掉可能的引号包裹。
-        if name.hasPrefix("\"") && name.hasSuffix("\"") && name.count >= 2 {
-            name = String(name.dropFirst().dropLast())
-        } else if name.contains(".") {
-            // [mcp_servers.<name>.http_headers] / .env 这样的子段，不是另一个服务器。
-            return nil
-        }
-        return name.isEmpty ? nil : name
+        guard let path = CodexMCPBlock.headerPath(header), path.count == 2, path[0] == "mcp_servers", !path[1].isEmpty else { return nil }
+        return path[1]
     }
 
     /// 若某行形如 `key = ...` 则返回等号右侧原文，否则 nil。
@@ -221,7 +210,7 @@ enum CodexEnv {
     /// 幂等：先删同名段再在文件末尾追加。写前备份 `.baobox.bak`。后台线程调用。
     static func setMCPServer(name: String, command: String, args: [String], env: [String: String]) throws {
         var text = (try? String(contentsOf: configFile, encoding: .utf8)) ?? ""
-        text = removeMCPBlock(text, name: name)
+        text = CodexMCPBlock.removing(name, from: text)
         var block = "\n[mcp_servers.\(tomlSectionKey(name))]\n"
         block += "command = \(CodexTOML.encodeString(command))\n"
         if !args.isEmpty {
@@ -238,33 +227,10 @@ enum CodexEnv {
         try writeConfig(text)
     }
 
-    /// 删除 `[mcp_servers.<name>]` 段。写前备份。后台线程调用。
+    /// 删除 `[mcp_servers.<name>]` 段和它的子段。写前备份。后台线程调用。
     static func removeMCPServer(name: String) throws {
         guard let text = try? String(contentsOf: configFile, encoding: .utf8) else { return }
-        try writeConfig(removeMCPBlock(text, name: name))
-    }
-
-    /// 移除指定 `[mcp_servers.<name>]` 段（从段头到下一段头/文件尾）。保全其余内容。
-    private static func removeMCPBlock(_ text: String, name: String) -> String {
-        let lines = text.components(separatedBy: "\n")
-        var out: [String] = []
-        var skipping = false
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[") {
-                // 到达任意段头：目标段→开始跳过；其它段→停止跳过并保留。
-                if mcpServerName(fromHeader: trimmed) == name {
-                    skipping = true
-                    continue
-                }
-                skipping = false
-                out.append(line)
-                continue
-            }
-            if skipping { continue }
-            out.append(line)
-        }
-        return out.joined(separator: "\n")
+        try writeConfig(CodexMCPBlock.removing(name, from: text))
     }
 
     /// TOML 段名：bare key 安全（A-Za-z0-9_-）则原样，否则加引号。

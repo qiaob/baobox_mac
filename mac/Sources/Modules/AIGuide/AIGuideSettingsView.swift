@@ -51,7 +51,17 @@ struct AIGuideSettingsView: View {
             }
 
             Section("aiguide.settings.apps") {
-                if service.grants.saved.isEmpty { caption("aiguide.settings.appsEmpty") }
+                if service.grants.saved.isEmpty, service.grants.temporary.isEmpty { caption("aiguide.settings.appsEmpty") }
+                ForEach(service.grants.temporary) { grant in
+                    LabeledContent {
+                        Text(verbatim: L("aiguide.settings.allowedUntil \(grant.until.formatted(date: .omitted, time: .shortened))"))
+                            .foregroundStyle(.secondary)
+                        Button("aiguide.settings.remove") { service.removeGrant(id: grant.id) }
+                    } label: {
+                        Text(verbatim: grant.entry.appName)
+                        Text(verbatim: AIGuideClient.title(grant.entry.client))
+                    }
+                }
                 ForEach(service.grants.saved) { entry in
                     LabeledContent {
                         Text(entry.allowed ? "aiguide.settings.allowed" : "aiguide.settings.denied")
@@ -79,6 +89,7 @@ struct AIGuideSettingsView: View {
         .onReceive(timer) { _ in
             hasAccessibility = Permissions.hasAccessibility
             hasScreenRecording = Permissions.hasScreenRecording
+            service.dropExpiredGrants()
         }
     }
 

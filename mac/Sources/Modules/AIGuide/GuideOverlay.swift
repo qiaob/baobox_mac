@@ -62,6 +62,7 @@ final class GuideOverlay: ObservableObject {
     private var monitors: [Any] = []
     /// 最新一次 `show` 的号：读位置要等后台，等回来时可能已经有更新的了。
     private var latestRequest = 0
+    private var latestClient: String?
     /// 没人等的时候结束的那一次：AI 随后用同样的参数再来，直接告诉它结果，不重新画。
     private var unclaimed: (client: String, arguments: PointArguments, outcome: Outcome, at: Date)?
 
@@ -81,6 +82,7 @@ final class GuideOverlay: ObservableObject {
             return wait ? await self.wait(on: session, timeout: timeout) : .shown
         }
         latestRequest += 1
+        latestClient = marker.client
         let request = latestRequest
         let sight = await Self.look(at: marker)
         guard request == latestRequest else { return .replaced }
@@ -106,6 +108,12 @@ final class GuideOverlay: ObservableObject {
         unclaimed = nil
         finish(.replaced)
         unclaimed = nil
+    }
+
+    /// 只撤这个客户端的（断开它时）。
+    func clear(client: String) {
+        guard session?.marker.client == client || latestClient == client || unclaimed?.client == client else { return }
+        clear()
     }
 
     private func wait(on session: Session, timeout: TimeInterval) async -> Outcome {
@@ -134,7 +142,8 @@ final class GuideOverlay: ObservableObject {
         session.ring.close()
         session.bubble.close()
         guard let waiter = session.waiter else {
-            unclaimed = (session.marker.client, session.marker.arguments, outcome, Date())
+            // 被顶掉的不算结果：AI 再指它就是真的要再指一次。
+            if outcome != .replaced { unclaimed = (session.marker.client, session.marker.arguments, outcome, Date()) }
             return
         }
         session.waiter = nil
@@ -157,6 +166,11 @@ final class GuideOverlay: ObservableObject {
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.mouseDown(at: NSEvent.mouseLocation) }
         }) { monitors.append(monitor) }
+        // 展开的菜单可以按住拖过去再松手，那样只有「松开」落在目标上。
+        if case .element(_, .openMenu, _)? = session?.marker.source,
+           let monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp, handler: { [weak self] _ in
+               MainActor.assumeIsolated { self?.mouseDown(at: NSEvent.mouseLocation) }
+           }) { monitors.append(monitor) }
         // Esc 只听不拦：前台 App 照样收到。
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard event.keyCode == 53 else { return }
@@ -251,22 +265,29 @@ final class GuideOverlay: ObservableObject {
         switch source {
         case .area(let rect):
             guard let window else { return .windowHidden }
-            frame = rect.offsetBy(dx: window.frame.minX, dy: window.frame.minY)
-            guard window.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return .scrolledOff }
+            guard let part = GuideGeometry.visiblePart(rect.offsetBy(dx: window.frame.minX, dy: window.frame.minY), in: window.frame)
+            else { return .scrolledOff }
+            frame = part
         case .element(let handle, let place, let clip):
             guard let live = WindowReader.frame(of: handle), live.width > 1, live.height > 1 else { return .gone }
-            frame = live
             let center = CGPoint(x: live.midX, y: live.midY)
             switch place {
             case .menuBar:
                 return frontmost == pid ? .visible(live) : .covered(live)
             case .openMenu:
                 // 菜单收起后，有的 App 还报着原来的位置：要真有一扇菜单窗口盖着那里才算。
-                let open = windows.contains { $0.layer >= 20 && $0.layer < 1000 && $0.frame.contains(center) }
+                // 只认弹出菜单那一层：程序坞常年有一扇盖满主屏的透明窗口（第 20 层）。
+                let open = windows.contains { $0.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) && $0.frame.contains(center) }
                 return open ? .visible(live) : .gone
             case .window, .offscreen:
                 guard let window else { return .windowHidden }
-                if let clip, !clip.offsetBy(dx: window.frame.minX, dy: window.frame.minY).contains(center) { return .scrolledOff }
+                guard let clip else {
+                    frame = live
+                    break
+                }
+                guard let part = GuideGeometry.visiblePart(live, in: clip.offsetBy(dx: window.frame.minX, dy: window.frame.minY))
+                else { return .scrolledOff }
+                frame = part
             }
         }
         let center = CGPoint(x: frame.midX, y: frame.midY)

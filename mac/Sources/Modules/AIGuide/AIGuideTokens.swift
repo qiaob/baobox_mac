@@ -27,13 +27,14 @@ final class AIGuideTokens: @unchecked Sendable {
 
     /// 从钥匙串读进内存（起服务前调）。
     func load() {
+        // 读钥匙串也在锁里：读到一半时「断开」，不能把作废的令牌又放回内存。
+        lock.lock()
+        defer { lock.unlock() }
         var loaded: [String: String] = [:]
         for id in Self.clientIDs {
             if let token = Self.read(id) { loaded[token] = id }
         }
-        lock.lock()
         clients = loaded
-        lock.unlock()
     }
 
     func client(for token: String) -> String? {
@@ -51,6 +52,8 @@ final class AIGuideTokens: @unchecked Sendable {
 
     /// 已有的令牌；没有就新发一个。钥匙串存不进去返回 nil。
     func ensure(_ client: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
         if let token = Self.read(client) {
             remember(token, client)
             return token
@@ -65,17 +68,16 @@ final class AIGuideTokens: @unchecked Sendable {
 
     /// 作废。之后拿旧令牌来的一律 401。
     func revoke(_ client: String) {
-        SecItemDelete(Self.query(client) as CFDictionary)
         lock.lock()
+        defer { lock.unlock() }
+        SecItemDelete(Self.query(client) as CFDictionary)
         clients = clients.filter { $0.value != client }
-        lock.unlock()
     }
 
+    /// 拿着锁调。
     private func remember(_ token: String, _ client: String) {
-        lock.lock()
         clients = clients.filter { $0.value != client }
         clients[token] = client
-        lock.unlock()
     }
 
     // MARK: - 钥匙串（做法同 `AIKeychain`）

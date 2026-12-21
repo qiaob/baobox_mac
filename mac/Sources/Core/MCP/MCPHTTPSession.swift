@@ -34,36 +34,12 @@ final class MCPHTTPSession: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, isComplete, error in
             if let data { self.buffer.append(data) }
             if error != nil { self.connection.cancel(); return }
-            if let (method, headers, body) = self.tryParseRequest() {
-                self.handle(method: method, headers: headers, body: body)
-            } else if isComplete {
-                self.connection.cancel()
-            } else {
-                self.readMore()
+            switch MCPHTTPRequest.parse(self.buffer) {
+            case .complete(let request): self.handle(method: request.method, headers: request.headers, body: request.body)
+            case .rejected(let status): self.respond(status: status, json: ["error": "bad request"])
+            case .incomplete: if isComplete { self.connection.cancel() } else { self.readMore() }
             }
         }
-    }
-
-    /// 尝试解析完整 HTTP 请求（请求行、headers 到 \r\n\r\n，body 满足 Content-Length）。不完整返回 nil。
-    private func tryParseRequest() -> (method: String, headers: [String: String], body: Data)? {
-        guard let range = buffer.range(of: Data([0x0D, 0x0A, 0x0D, 0x0A])) else { return nil }
-        let headerText = String(data: buffer.subdata(in: buffer.startIndex..<range.lowerBound),
-                                encoding: .isoLatin1) ?? ""
-        let lines = headerText.components(separatedBy: "\r\n")
-        let method = lines.first?.split(separator: " ").first.map(String.init) ?? ""
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = String(line[line.startIndex..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
-            let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-            headers[key] = value
-        }
-        let length = Int(headers["content-length"] ?? "0") ?? 0
-        let bodyStart = range.upperBound
-        let available = buffer.distance(from: bodyStart, to: buffer.endIndex)
-        guard available >= length else { return nil }
-        let end = buffer.index(bodyStart, offsetBy: length)
-        return (method, headers, buffer.subdata(in: bodyStart..<end))
     }
 
     private func handle(method httpMethod: String, headers: [String: String], body: Data) {

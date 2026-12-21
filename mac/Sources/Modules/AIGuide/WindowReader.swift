@@ -8,6 +8,9 @@ enum WindowReader {
     static let maxOffscreen = 80
     static let maxNodes = 6000
     static let scanTime: TimeInterval = 1.5
+    /// 带过滤词时多给点时间：名额不会先用完，要找的可能在后面。
+    static let queryScanTime: TimeInterval = 3
+    static let maxDepth = 100
     static let menuTime: TimeInterval = 0.6
     static let maxMenuItems = 600
 
@@ -17,6 +20,8 @@ enum WindowReader {
         let pid: pid_t
         let layer: Int
         let frame: CGRect
+        /// 没有录屏权限时为 nil。
+        let name: String?
     }
 
     /// 读到的元素和它的 AX 句柄。
@@ -33,9 +38,12 @@ enum WindowReader {
         let items: [Item]
         let menus: [GuideMenuPath]
         let truncated: Bool
-        let hasSecureField: Bool
+        /// 能不能截图：有密码框、没找完、或分不清是哪扇窗时不给。
+        let screenshot: ScreenshotAnswer
         let otherWindows: [(id: Int, title: String?)]
     }
+
+    enum ScreenshotAnswer { case allowed, passwordField, unsure }
 
     enum Failure: Error {
         /// 当前桌面上没有这个 App 的窗口。
@@ -55,21 +63,27 @@ enum WindowReader {
                   let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   frame.width > 1, frame.height > 1 else { return nil }
-            return ScreenWindow(id: id, pid: pid, layer: layer, frame: frame)
+            return ScreenWindow(id: id, pid: pid, layer: layer, frame: frame,
+                                name: (info[kCGWindowName as String] as? String).map { GuideText.oneLine($0, limit: GuideText.maxValueLength) })
         }
     }
 
     /// 这个 App 能读的窗口（普通层级、不太小），前到后，配上 AX 句柄。
-    private static func readableWindows(pid: pid_t, app: AXUIElement) -> [(window: ScreenWindow, handle: AXUIElement)] {
+    private static func readableWindows(pid: pid_t, app: AXUIElement) -> [(window: ScreenWindow, handle: AXUIElement, sure: Bool)] {
         var handles = elements(copy(app, kAXWindowsAttribute))
         // 有的 App（Brave）窗口列表是空的，但焦点窗口 / 主窗口读得到（2026-12-21 探针）。
         for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
             if let handle = element(copy(app, name)), !handles.contains(where: { CFEqual($0, handle) }) { handles.append(handle) }
         }
-        let framed = handles.compactMap { handle in frame(of: handle).map { (handle, $0) } }
+        // 两扇窗口可能一样大、叠在一起（都最大化）：用过的句柄不再用，先按标题认。
+        var framed = handles.compactMap { handle in frame(of: handle).map { (handle, $0) } }
         return screenWindows().filter { $0.pid == pid && $0.layer == 0 && $0.frame.width >= 100 && $0.frame.height >= 60 }
             .compactMap { window in
-                framed.first { nearlyEqual($0.1, window.frame) }.map { (window, $0.0) }
+                let same = framed.indices.filter { nearlyEqual(framed[$0].1, window.frame) }
+                guard let first = same.first else { return nil }
+                let titled = same.count < 2 ? [] : same.filter { window.name != nil && string(copy(framed[$0].0, kAXTitleAttribute)) == window.name }
+                let pick = titled.first ?? first
+                return (window, framed.remove(at: pick).0, same.count < 2 || titled.count == 1)
             }
     }
 
@@ -86,37 +100,66 @@ enum WindowReader {
     // MARK: - 扫描
 
     /// `windowID` 为 nil = 最前面的窗口。
-    static func scan(pid: pid_t, windowID: Int?) throws -> Scan {
+    static func scan(pid: pid_t, windowID: Int?, query: String = "", screenshot: Bool = false) throws -> Scan {
         let app = application(pid)
         let windows = readableWindows(pid: pid, app: app)
         guard let chosen = windowID.map({ id in windows.first { $0.window.id == id } }) ?? windows.first else {
             let onScreen = screenWindows().contains { $0.pid == pid && $0.layer == 0 && (windowID == nil || $0.id == windowID) }
             throw onScreen ? Failure.unreadable : Failure.noWindow
         }
-        var walker = Walker(window: chosen.window.frame)
+        var walker = Walker(window: chosen.window.frame, query: query)
         walker.walk(chosen.handle)
         // Electron 类 App 可能要先打开这个开关才给网页内容；只在几乎什么都没读到时试一次，开了就留着（关掉元素句柄会失效）。
-        if walker.webAreas == 0, walker.items.count < 10,
+        if walker.webAreas == 0, walker.found < 10,
            AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
             Thread.sleep(forTimeInterval: 1)
-            var second = Walker(window: chosen.window.frame)
+            var second = Walker(window: chosen.window.frame, query: query)
             second.walk(chosen.handle)
-            if second.items.count > walker.items.count { walker = second }
+            if second.found > walker.found { walker = second }
         }
         // 右键菜单这类直接挂在 App 下面的展开菜单。
         for child in elements(copy(app, kAXChildrenAttribute)) where string(copy(child, kAXRoleAttribute)) == "AXMenu" {
             walker.walk(child, inMenu: true)
         }
         let menus = scanMenuBar(app, into: &walker)
+        var answer = ScreenshotAnswer.allowed
+        if screenshot {
+            if walker.hasSecureField { answer = .passwordField }
+            else if !chosen.sure { answer = .unsure }
+            // 清单没读完，后面可能还有密码框：单独找一遍。
+            else if walker.truncated { answer = findSecureField(chosen.handle) }
+        }
         return Scan(window: chosen.window, title: string(copy(chosen.handle, kAXTitleAttribute)), items: walker.items, menus: menus,
-                    truncated: walker.truncated, hasSecureField: walker.hasSecureField,
+                    truncated: walker.truncated, screenshot: answer,
                     otherWindows: windows.filter { $0.window.id != chosen.window.id }
                         .map { ($0.window.id, string(copy($0.handle, kAXTitleAttribute))) })
     }
 
+    /// 只找密码框，别的都不看，所以能走得比清单远得多。没走完、或有元素没回话 = 说不准。
+    private static func findSecureField(_ root: AXUIElement) -> ScreenshotAnswer {
+        let deadline = Date().addingTimeInterval(scanTime)
+        var stack = [root]
+        var seen = 0
+        while let handle = stack.popLast() {
+            seen += 1
+            guard seen <= 30_000, Date() < deadline else { return .unsure }
+            var ref: CFArray?
+            let status = AXUIElementCopyMultipleAttributeValues(handle, [kAXSubroleAttribute, kAXChildrenAttribute] as CFArray,
+                                                                AXCopyMultipleAttributeOptions(), &ref)
+            if status == .cannotComplete { return .unsure }
+            guard status == .success, let values = ref as? [AnyObject], values.count == 2 else { continue }
+            if (values[0] as? String) == (kAXSecureTextFieldSubrole as String) { return .passwordField }
+            stack += values[1] as? [AXUIElement] ?? []
+        }
+        return .allowed
+    }
+
     private struct Walker {
         let window: CGRect
-        let deadline = Date().addingTimeInterval(WindowReader.scanTime)
+        let query: String
+        let deadline: Date
+        /// 读到的元素数，不管合不合过滤词。
+        var found = 0
         var items: [Item] = []
         var nodes = 0
         var offscreen = 0
@@ -124,27 +167,39 @@ enum WindowReader {
         var truncated = false
         var hasSecureField = false
 
-        init(window: CGRect) { self.window = window }
+        init(window: CGRect, query: String) {
+            self.window = window
+            self.query = query
+            deadline = Date().addingTimeInterval(query.isEmpty ? WindowReader.scanTime : WindowReader.queryScanTime)
+        }
 
         mutating func walk(_ root: AXUIElement, inMenu: Bool = false) {
-            _ = visit(root, depth: 0, clip: window, inMenu: inMenu, insideControl: false)
+            _ = visit(root, depth: 0, clip: window, inMenu: inMenu, inWeb: false, insideControl: false)
         }
 
         /// 返回子树里的文字，给没有名字的按钮当名字。
-        private mutating func visit(_ handle: AXUIElement, depth: Int, clip: CGRect, inMenu: Bool, insideControl: Bool) -> [String] {
-            guard depth <= 60 else { return [] }
-            guard nodes < WindowReader.maxNodes, items.count < WindowReader.maxElements, Date() < deadline else {
+        private mutating func visit(_ handle: AXUIElement, depth: Int, clip: CGRect, inMenu: Bool, inWeb: Bool, insideControl: Bool) -> [String] {
+            guard depth <= WindowReader.maxDepth, nodes < WindowReader.maxNodes, items.count < WindowReader.maxElements, Date() < deadline else {
                 truncated = true
                 return []
             }
             guard let node = Node(handle) else { return [] }
             nodes += 1
             if node.role == "AXWebArea" { webAreas += 1 }
-            if node.secure { hasSecureField = true }
-            let inMenu = inMenu || node.role == "AXMenu"
+            let inWeb = inWeb || node.role == "AXWebArea"
+            // 网页里的「菜单」画在网页里，不是系统弹出的那种，按普通元素算。
+            let inMenu = inMenu || (node.role == "AXMenu" && !inWeb)
             // 滚动区把里面的东西裁到自己的范围；网页区域的矩形是整个页面，不能拿来裁。
             var clip = clip
             if node.role == "AXScrollArea", let frame = node.frame { clip = clip.intersection(frame) }
+            // 弹出面板、对话框是另一扇窗，可以伸到窗口外面。
+            if node.role == "AXPopover" || node.role == "AXSheet", let frame = node.frame { clip = frame }
+            // 密码框里面一概不看：子元素里可能有明文。
+            if node.secure {
+                hasSecureField = true
+                add(node, handle, name: node.name, value: nil, clip: clip, inMenu: inMenu, at: items.count)
+                return []
+            }
 
             let isText = node.role == "AXStaticText"
             let isControl = WindowReader.controlRoles.contains(node.role)
@@ -153,7 +208,8 @@ enum WindowReader {
             let slot = items.count
             var texts: [String] = []
             for child in node.children {
-                let found = visit(child, depth: depth + 1, clip: clip, inMenu: inMenu, insideControl: insideControl || isControl)
+                let found = visit(child, depth: depth + 1, clip: clip, inMenu: inMenu, inWeb: inWeb,
+                                  insideControl: insideControl || isControl)
                 if texts.count < 4 { texts += found }
             }
             if isText {
@@ -171,7 +227,9 @@ enum WindowReader {
         private mutating func add(_ node: Node, _ handle: AXUIElement, name: String?, value: String?, clip: CGRect, inMenu: Bool, at slot: Int) {
             guard let frame = node.frame, frame.width > 1, frame.height > 1 else { return }
             if inMenu, node.role == "AXMenuItem", name == nil { return } // 分隔线
-            let visible = inMenu || clip.contains(CGPoint(x: frame.midX, y: frame.midY))
+            found += 1
+            guard GuideText.matches(name: name, value: value, query) else { return }
+            let visible = inMenu || GuideGeometry.visiblePart(frame, in: clip) != nil
             if !visible {
                 offscreen += 1
                 if offscreen > WindowReader.maxOffscreen { truncated = true; return }

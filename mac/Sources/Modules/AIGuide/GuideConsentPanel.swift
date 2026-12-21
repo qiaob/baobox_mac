@@ -12,7 +12,9 @@ final class GuideConsentPanel {
     @MainActor
     private final class Request {
         let key: String
+        /// 客户端 id；`title` 是显示的名字。
         let client: String
+        let title: String
         let app: String
         let icon: NSImage?
         let onAnswer: (Answer) -> Void
@@ -20,9 +22,10 @@ final class GuideConsentPanel {
         /// 没人答的话到这时收起。
         var deadline = Date().addingTimeInterval(GuideConsentPanel.lifetime)
 
-        init(key: String, client: String, app: String, icon: NSImage?, onAnswer: @escaping (Answer) -> Void) {
+        init(key: String, client: String, title: String, app: String, icon: NSImage?, onAnswer: @escaping (Answer) -> Void) {
             self.key = key
             self.client = client
+            self.title = title
             self.app = app
             self.icon = icon
             self.onAnswer = onAnswer
@@ -36,14 +39,14 @@ final class GuideConsentPanel {
     private init() {}
 
     /// nil = 到 `timeout` 还没答；弹窗留着，答案由 `onAnswer` 记下。
-    func ask(client: String, app: String, icon: NSImage?, key: String, timeout: TimeInterval,
+    func ask(client: String, title: String, app: String, icon: NSImage?, key: String, timeout: TimeInterval,
              onAnswer: @escaping (Answer) -> Void) async -> Answer? {
         let request: Request
         if let waiting = queue.first(where: { $0.key == key }) {
             request = waiting
             request.deadline = Date().addingTimeInterval(Self.lifetime)
         } else {
-            request = Request(key: key, client: client, app: app, icon: icon, onAnswer: onAnswer)
+            request = Request(key: key, client: client, title: title, app: app, icon: icon, onAnswer: onAnswer)
             queue.append(request)
             if queue.count == 1 { present(request) }
         }
@@ -57,6 +60,13 @@ final class GuideConsentPanel {
             }
             expireLater(request)
         }
+    }
+
+    var isAsking: Bool { !queue.isEmpty }
+
+    /// 断开一个客户端：它在问的、在排队的都撤掉，不记答案。
+    func cancel(client: String) {
+        for request in queue where request.client == client { finish(request, nil) }
     }
 
     func cancelAll() {
@@ -98,11 +108,13 @@ final class GuideConsentPanel {
     }
 
     private func present(_ request: Request) {
-        let host = GuideHostingView(rootView: GuideConsentView(client: request.client, app: request.app, icon: request.icon) { [weak self] answer in
+        GuideOverlay.shared.clear()
+        let host = GuideHostingView(rootView: GuideConsentView(client: request.title, app: request.app, icon: request.icon) { [weak self] answer in
             self?.finish(request, answer)
         })
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .statusBar
+        // 比圈和气泡（.screenSaver）高一层，免得被它们盖住。
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = true

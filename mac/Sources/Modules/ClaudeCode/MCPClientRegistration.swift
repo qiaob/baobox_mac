@@ -85,17 +85,11 @@ struct MCPClientRegistration {
 
     // MARK: - 文件
 
-    /// 文件在但读不懂：不写，免得把用户的配置冲掉。
-    private struct UnreadableConfig: LocalizedError {
-        let path: String
-        var errorDescription: String? { L("mcp.register.unreadable \(path)") }
-    }
-
     /// 没有这个文件返回 nil；有但读不出来就抛错。
     private static func codexConfig() throws -> String? {
         let url = CodexEnv.configFile
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw UnreadableConfig(path: url.path) }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw UnreadableConfigFile(path: url.path) }
         return text
     }
 
@@ -103,11 +97,11 @@ struct MCPClientRegistration {
     private static func cursorConfig() throws -> [String: Any] {
         guard let data = try? Data(contentsOf: cursorConfigFile), !data.isEmpty else {
             if FileManager.default.fileExists(atPath: cursorConfigFile.path),
-               (try? Data(contentsOf: cursorConfigFile)) == nil { throw UnreadableConfig(path: cursorConfigFile.path) }
+               (try? Data(contentsOf: cursorConfigFile)) == nil { throw UnreadableConfigFile(path: cursorConfigFile.path) }
             return [:]
         }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw UnreadableConfig(path: cursorConfigFile.path)
+            throw UnreadableConfigFile(path: cursorConfigFile.path)
         }
         return root
     }
@@ -131,4 +125,8 @@ struct MCPClientRegistration {
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url)
     }
+}
+
+extension UnreadableConfigFile: LocalizedError {
+    var errorDescription: String? { L("mcp.register.unreadable \(path)") }
 }

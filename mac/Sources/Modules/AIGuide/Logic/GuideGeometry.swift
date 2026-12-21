@@ -13,6 +13,14 @@ enum GuideGeometry {
     /// 截图长边上限（像素）。各家模型都收得下，也省 token。
     static let maxImageEdge: CGFloat = 1568
 
+    /// 目标露在外面的那部分；露得太少（两边都不到 8 点，本来就小的除外）算看不见。
+    /// 文本框、网页区域的矩形可能比窗口还高，圈和「点没点中」都只按露出来的算。
+    static func visiblePart(_ frame: CGRect, in clip: CGRect) -> CGRect? {
+        let part = frame.intersection(clip)
+        guard !part.isNull, part.width >= min(8, frame.width), part.height >= min(8, frame.height), part.width > 0, part.height > 0 else { return nil }
+        return part
+    }
+
     static func ringRect(target: CGRect) -> CGRect { target.insetBy(dx: -ringPadding, dy: -ringPadding) }
 
     /// 点在圈里（含描边的外扩）算点中。

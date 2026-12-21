@@ -48,4 +48,52 @@ final class MCPCoreTests: XCTestCase {
         let text = "[mcp_servers.n]\nurl = \"u\"\n[mcp_servers.n.http_headers]\nA = \"1\"\n[tui]\ntheme = \"x\"\n"
         XCTAssertEqual(CodexMCPBlock.removing("n", from: text), "[tui]\ntheme = \"x\"\n")
     }
+
+    func testCodexBlockKeepsCommentsAndReadsUnusualHeaders() {
+        // 后面那段的注释是别人的。
+        XCTAssertEqual(CodexMCPBlock.removing("n", from: "[mcp_servers.n]\nurl = \"u\"\n\n# mine\n[tui]\n"), "# mine\n[tui]\n")
+        // 行尾注释、引号、子段、CRLF 都要认得。
+        XCTAssertEqual(CodexMCPBlock.removing("n", from: "a = 1\r\n[mcp_servers.n] # x\r\nurl = \"u\"\r\n[tui]\r\n"), "a = 1\r\n[tui]\r\n")
+        XCTAssertEqual(CodexMCPBlock.removing("a.b", from: "[mcp_servers.\"a.b\"]\nx = 1\n[mcp_servers.\"a.b\".env]\ny = 1\n[mcp_servers.a]\n"),
+                       "[mcp_servers.a]\n")
+        XCTAssertEqual(CodexMCPBlock.headerPath("[ a . \"b.c\" . d ] # e"), ["a", "b.c", "d"])
+        XCTAssertNil(CodexMCPBlock.headerPath("[\"x\", \"y\"],"))
+    }
+
+    private func outcome(_ text: String) -> String {
+        switch MCPHTTPRequest.parse(Data(text.utf8)) {
+        case .incomplete: return "incomplete"
+        case .rejected(let status): return status
+        case .complete(let request): return "\(request.method) \(String(decoding: request.body, as: UTF8.self))"
+        }
+    }
+
+    func testHTTPRequestParsingNeverTraps() {
+        XCTAssertEqual(outcome("POST /mcp HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}extra"), "POST {}")
+        XCTAssertEqual(outcome("POST /mcp HTTP/1.1\r\nContent-Length: 5\r\n\r\n{}"), "incomplete")
+        XCTAssertEqual(outcome("POST /mcp HTTP/1.1\r\n"), "incomplete")
+        for bad in ["-5", "abc", "99999999999999999999999"] {
+            XCTAssertEqual(outcome("POST /mcp HTTP/1.1\r\nContent-Length: \(bad)\r\n\r\n{}"), "400 Bad Request")
+        }
+        XCTAssertEqual(outcome("POST /mcp HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"), "413 Content Too Large")
+        XCTAssertEqual(outcome(String(repeating: "a", count: 40_000)), "431 Request Header Fields Too Large")
+    }
+
+    func testEditingBrokenJSONConfigLeavesItAlone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("c.json")
+        let broken = "{ \"projects\": { \"a\": 1, }, , }"
+        try broken.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try ClaudeJSONFile.mutate(file) { $0["mcpServers"] = [String: Any]() })
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), broken)
+        try "{ \"projects\": 1 }".write(to: file, atomically: true, encoding: .utf8)
+        try ClaudeJSONFile.mutate(file) { $0["x"] = 2 }
+        XCTAssertEqual(Set(ClaudeJSONFile.load(file).keys), ["projects", "x"])
+        // 没有文件、空文件：照常新建。
+        try "\n".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertNoThrow(try ClaudeJSONFile.mutate(file) { $0["x"] = 2 })
+        XCTAssertNoThrow(try ClaudeJSONFile.mutate(folder.appendingPathComponent("new.json")) { $0["x"] = 2 })
+    }
 }

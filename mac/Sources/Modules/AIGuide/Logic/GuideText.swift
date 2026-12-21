@@ -49,7 +49,7 @@ enum GuideText {
 
         let query = snapshot.query?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
         var shown = 0
-        for (offset, element) in snapshot.elements.enumerated() where matches(element, query) {
+        for (offset, element) in snapshot.elements.enumerated() where matches(name: element.name, value: element.value, query) {
             shown += 1
             lines.append(line(element, id: GuideElementID(snapshot: snapshot.id, index: offset + 1), window: window))
         }
@@ -58,7 +58,8 @@ enum GuideText {
                                        : "No element matches \(quoted(query)).")
         }
         if snapshot.truncated {
-            lines.append("(truncated: the window has more elements; use query to narrow down)")
+            lines.append(query.isEmpty ? "(truncated: the window has more elements; look again with query to find a specific one)"
+                                       : "(the window is very large and was not read to the end, so there may be more matches)")
         }
 
         let paths = snapshot.menus.filter { query.isEmpty || $0.text.lowercased().contains(query) }
@@ -75,8 +76,10 @@ enum GuideText {
         return lines.joined(separator: "\n")
     }
 
-    private static func matches(_ element: GuideElement, _ query: String) -> Bool {
-        query.isEmpty || (element.name ?? "").lowercased().contains(query) || (element.value ?? "").lowercased().contains(query)
+    /// 过滤词比对，不分大小写；空词什么都算。扫描时也用它：不匹配的不占名额。
+    static func matches(name: String?, value: String?, _ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return query.isEmpty || (name ?? "").lowercased().contains(query) || (value ?? "").lowercased().contains(query)
     }
 
     static func line(_ element: GuideElement, id: GuideElementID, window: CGRect) -> String {

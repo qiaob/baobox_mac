@@ -107,4 +107,27 @@ final class AIGuideLogicTests: XCTestCase {
         XCTAssertEqual(big.pointsPerPixel, 2)
         XCTAssertEqual(big.size, CGSize(width: 1568, height: 500))
     }
+
+    func testTemporaryGrantsAreListedAndDropped() {
+        var grants = GuideGrants()
+        let start = Date()
+        grants.record(.hour, client: "codex", bundleID: "a", appName: "A", now: start)
+        XCTAssertEqual(grants.temporary.map(\.entry.appName), ["A"])
+        grants.dropTemporary(now: start.addingTimeInterval(10))
+        XCTAssertEqual(grants.temporary.count, 1)
+        grants.dropTemporary(now: start.addingTimeInterval(3600))
+        XCTAssertTrue(grants.temporary.isEmpty)
+        grants.record(.hour, client: "codex", bundleID: "a", appName: "A")
+        grants.dropTemporary(all: true)
+        XCTAssertEqual(grants.decision(client: "codex", bundleID: "a"), .ask)
+    }
+
+    func testVisiblePart() {
+        let clip = CGRect(x: 0, y: 0, width: 600, height: 400)
+        // 比窗口高得多的文本框：只圈露出来的那段。
+        XCTAssertEqual(GuideGeometry.visiblePart(CGRect(x: 0, y: -100, width: 600, height: 7014), in: clip), clip)
+        XCTAssertNil(GuideGeometry.visiblePart(CGRect(x: 0, y: 397, width: 100, height: 30), in: clip))
+        XCTAssertNil(GuideGeometry.visiblePart(CGRect(x: 0, y: 500, width: 100, height: 30), in: clip))
+        XCTAssertEqual(GuideGeometry.visiblePart(CGRect(x: 10, y: 10, width: 4, height: 4), in: clip), CGRect(x: 10, y: 10, width: 4, height: 4))
+    }
 }

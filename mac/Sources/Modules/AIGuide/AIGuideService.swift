@@ -35,10 +35,19 @@ final class AIGuideService: ObservableObject {
     func reset() {
         GuideOverlay.shared.clear()
         GuideConsentPanel.shared.cancelAll()
+        grants.dropTemporary(all: true)
         snapshots = []
     }
 
+    /// 功能还开着、这个客户端没被断开。等了一阵的请求在交出内容之前都要再问一次。
+    private func isActive(_ client: String) -> Bool {
+        UserDefaults.standard.bool(forKey: AIGuideEnv.enabledKey) && AIGuideTokens.shared.has(client)
+    }
+
+    private static let inactive = MCPToolResult.error("The user turned this off or disconnected you. Stop using these tools.")
+
     func call(_ name: String, _ arguments: [String: Any], client: String) async -> MCPToolResult {
+        guard isActive(client) else { return Self.inactive }
         switch name {
         case "look": return await look(LookArguments(arguments), client: client)
         case "point":
@@ -67,8 +76,17 @@ final class AIGuideService: ObservableObject {
     /// 断开一个客户端：令牌作废，它的授权全清掉。
     func forget(client: String) {
         AIGuideTokens.shared.revoke(client)
+        GuideConsentPanel.shared.cancel(client: client)
+        GuideOverlay.shared.clear(client: client)
         grants.removeAll(client: client)
         saveGrants()
+    }
+
+    /// 去掉到点的「允许一小时」（设置页开着时每秒问一次，没变就不发通知）。
+    func dropExpiredGrants() {
+        var current = grants
+        current.dropTemporary()
+        if current != grants { grants = current }
     }
 
     private func saveGrants() {
@@ -84,7 +102,7 @@ final class AIGuideService: ObservableObject {
             return .error("The user does not allow you to look at \(name). They can change this in Baobox settings, AI Guide. Do not ask again.")
         case .ask: break
         }
-        let answer = await GuideConsentPanel.shared.ask(client: AIGuideClient.title(client), app: name, icon: app.icon,
+        let answer = await GuideConsentPanel.shared.ask(client: client, title: AIGuideClient.title(client), app: name, icon: app.icon,
                                                         key: client + "\u{1F}" + bundleID, timeout: AIGuideEnv.maxWait) { [weak self] answer in
             // 等的那一头可能已经超时走了，答案照样记下。
             self?.grants.record(answer, client: client, bundleID: bundleID, appName: name)
@@ -115,7 +133,7 @@ final class AIGuideService: ObservableObject {
 
         let pid = app.processIdentifier
         let name = Self.name(of: app)
-        let result = await Self.inBackground { Result { try WindowReader.scan(pid: pid, windowID: arguments.window) } }
+        let result = await Self.inBackground { Result { try WindowReader.scan(pid: pid, windowID: arguments.window, query: arguments.query ?? "", screenshot: arguments.screenshot) } }
         let scan: WindowReader.Scan
         switch result {
         case .success(let value): scan = value
@@ -126,6 +144,10 @@ final class AIGuideService: ObservableObject {
         case .failure:
             return .error("\(name) does not expose its window to accessibility, so there is nothing to read.")
         }
+
+        // 读的这一两秒里，用户可能关了功能、断开了它或撤了授权。
+        func stillAllowed() -> Bool { isActive(client) && grants.decision(client: client, bundleID: bundleID) == .allowed }
+        guard stillAllowed() else { return Self.inactive }
 
         let id = nextSnapshot
         nextSnapshot += 1
@@ -140,8 +162,10 @@ final class AIGuideService: ObservableObject {
 
         var image: Data?
         if arguments.screenshot {
-            if scan.hasSecureField {
+            if scan.screenshot == .passwordField {
                 text.notes.append("No screenshot: the window has a password field.")
+            } else if scan.screenshot == .unsure {
+                text.notes.append("No screenshot: Baobox could not make sure that the window has no password field.")
             } else if let shot = await Self.screenshot(windowID: scan.window.id, size: scan.window.frame.size) {
                 image = shot.data
                 let factor = shot.pointsPerPixel
@@ -150,6 +174,10 @@ final class AIGuideService: ObservableObject {
             } else {
                 text.notes.append("No screenshot: Baobox could not capture the window (it may lack the \(Permissions.screenRecordingName) permission).")
             }
+        }
+        guard stillAllowed() else {
+            snapshots.removeAll { $0.id == id }
+            return Self.inactive
         }
         let reply = MCPToolResult.text(GuideText.list(text))
         return image.map { reply.appendingImage($0, mimeType: "image/jpeg") } ?? reply
@@ -249,6 +277,11 @@ final class AIGuideService: ObservableObject {
         }
         guard grants.decision(client: client, bundleID: snapshot.bundleID) == .allowed else {
             return .error("You may not look at \(snapshot.appName). Call look first to ask the user.")
+        }
+
+        // 授权弹窗开着时不画：不能让 AI 圈着「一直允许」叫用户点。
+        guard !GuideConsentPanel.shared.isAsking else {
+            return .error("Baobox is asking the user for a permission right now. Wait for their answer, then point again.")
         }
 
         let marker = GuideOverlay.Marker(client: client, clientTitle: AIGuideClient.title(client), pid: snapshot.pid, appName: snapshot.appName,
