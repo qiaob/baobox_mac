@@ -104,7 +104,7 @@ struct AIGuideSettingsView: View {
             grantRow(grant.entry, acting ? L("aiguide.settings.actUntil \(until)") : L("aiguide.settings.allowedUntil \(until)"), remove: remove)
         }
         ForEach(grants.saved) { entry in
-            grantRow(entry, entry.allowed ? L("aiguide.settings.allowed") : (acting ? L("aiguide.settings.actDenied") : L("aiguide.settings.denied")), remove: remove)
+            grantRow(entry, entry.allowed ? (acting ? L("aiguide.settings.actAllowed") : L("aiguide.settings.allowed")) : (acting ? L("aiguide.settings.actDenied") : L("aiguide.settings.denied")), remove: remove)
         }
     }
 

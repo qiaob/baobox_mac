@@ -12,6 +12,8 @@ final class GuideConsentPanel {
     enum Question {
         case look(app: String)
         case act(app: String)
+        /// 一直允许的 App，刚才被用户叫停过。
+        case resume(app: String)
         /// 撤不回来的一个动作。
         case confirm(app: String, action: String)
 
@@ -24,6 +26,7 @@ final class GuideConsentPanel {
             switch self {
             case .look(let app): return L("aiguide.consent.title \(client) \(app)")
             case .act(let app): return L("aiguide.consent.actTitle \(client) \(app)")
+            case .resume(let app): return L("aiguide.consent.resumeTitle \(client) \(app)")
             case .confirm(let app, let action): return L("aiguide.consent.confirmTitle \(client) \(app) \(action)")
             }
         }
@@ -32,14 +35,15 @@ final class GuideConsentPanel {
             switch self {
             case .look: return L("aiguide.consent.detail")
             case .act: return L("aiguide.consent.actDetail")
+            case .resume: return L("aiguide.consent.resumeDetail")
             case .confirm: return L("aiguide.consent.confirmDetail")
             }
         }
 
         var answers: [(title: String, answer: Answer)] {
             switch self {
-            case .look: return [(L("aiguide.consent.hour"), .hour), (L("aiguide.consent.always"), .always)]
-            case .act: return [(L("aiguide.consent.hour"), .hour)]
+            case .look, .act: return [(L("aiguide.consent.hour"), .hour), (L("aiguide.consent.always"), .always)]
+            case .resume: return [(L("aiguide.consent.resume"), .once)]
             case .confirm: return [(L("aiguide.consent.once"), .once)]
             }
         }

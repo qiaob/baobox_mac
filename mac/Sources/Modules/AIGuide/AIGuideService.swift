@@ -47,6 +47,9 @@ final class AIGuideService: ObservableObject {
     /// 从随机数起：Baobox 重启后，AI 手里的旧编号不会碰巧指到新元素上。
     private var nextSnapshot = Int.random(in: 1...899)
 
+    /// 被用户叫停、还没同意继续的客户端：一直允许的 App 也要先问一次。
+    private(set) var stoppedClients: Set<String> = []
+
     private init() {
         func saved(_ key: String) -> GuideGrants {
             GuideGrants(saved: UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([GuideGrants.Entry].self, from: $0) } ?? [])
@@ -113,14 +116,19 @@ final class AIGuideService: ObservableObject {
     func recordActionAnswer(_ answer: GuideGrants.Answer, client: String, bundleID: String, appName: String) {
         guard Self.actionsEnabled else { return }
         actionGrants.record(answer, client: client, bundleID: bundleID, appName: appName)
+        if answer != .never { stoppedClients.remove(client) }
         saveGrants()
     }
+
+    /// 叫停之后用户点了「继续」：一直允许的照旧。
+    func resumeActions(client: String) { stoppedClients.remove(client) }
 
     /// 用户按了 Esc / 「停止」：手上的动作作废，这个客户端再要操作得重新问。
     private func stopActions(client: String) {
         actionGeneration += 1
         approvals = [:]
         actionGrants.dropTemporary(client: client)
+        stoppedClients.insert(client)
         GuideConsentPanel.shared.cancelActions(client: client)
     }
 
@@ -129,6 +137,7 @@ final class AIGuideService: ObservableObject {
         actionGeneration += 1
         approvals = [:]
         actionGrants.dropTemporary(all: true)
+        stoppedClients = []
         GuideConsentPanel.shared.cancelActions()
         GuideSession.shared.end()
     }
@@ -145,6 +154,7 @@ final class AIGuideService: ObservableObject {
         GuideOverlay.shared.clear(client: client)
         grants.removeAll(client: client)
         actionGrants.removeAll(client: client)
+        stoppedClients.remove(client)
         if actingClient == client { actionGeneration += 1 }
         GuideSession.shared.end(client: client)
         saveGrants()
@@ -246,6 +256,7 @@ final class AIGuideService: ObservableObject {
         text.truncated = scan.truncated
         text.otherWindows = scan.otherWindows
         text.query = arguments.query
+        if scan.hiddenRows > 0 { text.notes.append("Long lists show only the rows in view (about \(scan.hiddenRows) more): scroll, or look with query to find a row.") }
 
         if isDock, let pointer = CGEvent(source: nil)?.location, !scan.window.frame.contains(pointer) {
             text.notes.append("The Dock is on a different screen than the mouse pointer. Tell the user to look there.")

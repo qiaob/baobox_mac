@@ -328,6 +328,13 @@ extension AIGuideService {
             subject = Subject(pid: Self.ownPID, bundleID: bundleID, app: name, windowID: nil, item: nil, icon: nil)
             return await finish("opened", L("aiguide.log.open"), subject, client, generation)
         }
+        if !NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == bundleID }) {
+            let isRevoked = await Self.inBackground { Self.isRevoked(url) }
+            try stillGoing(client, generation)
+            guard !isRevoked else {
+                throw Self.stop("\(name) was not opened: its developer's certificate has been revoked, and macOS would move the app to the Trash as malware. Tell the user; they may need a current version from the developer.")
+            }
+        }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         // 冷启动可能停在系统的「确定要打开吗」上，一直不回来：不能一直等。
@@ -340,7 +347,11 @@ extension AIGuideService {
             try stillGoing(client, generation)
         }
         guard let opened else { throw Self.stop("\(name) is taking long to open. The Mac may be asking the user something. Look again in a moment.") }
-        guard case .success(let app) = opened else { throw Self.stop("\(name) could not be opened.") }
+        let app: NSRunningApplication
+        switch opened {
+        case .success(let value): app = value
+        case .failure(let error): throw Self.stop("\(name) could not be opened. macOS says: \(GuideText.oneLine(error.localizedDescription, limit: 200))")
+        }
         let pid = app.processIdentifier
         subject = Subject(pid: pid, bundleID: bundleID, app: name, windowID: nil, item: nil, icon: nil)
         // 等它到前台、窗口出来（切桌面、冷启动都要时间）。有的 App 第一次叫不到前台，过一秒再叫一次。
@@ -360,6 +371,22 @@ extension AIGuideService {
             return .text("opened. \(name) has no window on this desktop yet" + (isFront ? ". Press cmd+n to make one, or look again in a moment." : " and is not in front. Call open_app once more."))
         }
         return await finish("opened", L("aiguide.log.open"), subject, client, generation)
+    }
+
+    /// 签名证书已被吊销：一启动，macOS 就把它当有害软件移进废纸篓（2026-12-21 一个旧版 Codex 就是这样没的）。别的「不通过」不管。
+    private nonisolated static func isRevoked(_ url: URL) -> Bool {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/spctl")
+        process.arguments = ["-a", "-vv", url.path]
+        process.standardOutput = output
+        process.standardError = output
+        guard (try? process.run()) != nil else { return false }
+        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 6, execute: watchdog)
+        defer { watchdog.cancel() }
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return text.contains("CERT_REVOKED")
     }
 
     private nonisolated static func installedApp(named wanted: String) -> URL? {
@@ -393,7 +420,9 @@ extension AIGuideService {
             throw Self.stop("The user does not allow you to look at \(subject.app).")
         }
         switch actionGrants.decision(client: client, bundleID: subject.bundleID) {
-        case .allowed: return
+        case .allowed:
+            if stoppedClients.contains(client) { try await askToResume(subject, client, generation) }
+            return
         case .denied: throw Self.stop("The user does not allow you to operate \(subject.app). You can still use point. Do not ask again.")
         case .ask: break
         }
@@ -406,6 +435,20 @@ extension AIGuideService {
         case .hour, .always, .once: return
         case .never: throw Self.stop("The user declined to let you operate \(subject.app). You can still use point. Do not ask again.")
         case nil: throw Self.stop("waiting_for_permission: the user has not answered yet. Tell them Baobox is asking, then call this again.")
+        }
+    }
+
+    /// 用户刚叫停过：一直允许的 App 也先问一次，不然停了它马上又能接着动。
+    private func askToResume(_ subject: Subject, _ client: String, _ generation: Int) async throws {
+        let answer = await GuideConsentPanel.shared.ask(.resume(app: subject.app), client: client, icon: subject.icon,
+                                                        key: ["resume", client].joined(separator: "\u{1F}")) { [weak self] answer in
+            if answer == .once { self?.resumeActions(client: client) }
+        }
+        try stillGoing(client, generation)
+        switch answer {
+        case .once?: return
+        case nil: throw Self.stop("waiting_for_permission: the user stopped you and has not said you may go on. Tell them Baobox is asking, then call this again.")
+        default: throw Self.stop("The user stopped you and does not want you to go on. Ask them what to do instead.")
         }
     }
 
@@ -561,11 +604,13 @@ extension AIGuideService {
     private static let pageLog = Logger(subsystem: "com.baobox.app", category: "aiguide")
 
     private func leavingPage(_ subject: Subject) async -> LeavingPage? {
-        let pid = subject.pid
+        let pid = subject.pid, isBrowser = TextInsertionPolicy.isBrowser(bundleID: subject.bundleID)
         return await Self.touching(pid) {
             guard let field = WindowReader.focusedField(pid: pid), TextInsertionPolicy.textRoles.contains(field.role),
-                  !WindowReader.focusIsInWeb(pid: pid), let page = WindowReader.page(pid: pid) else { return nil }
-            return LeavingPage(address: page.address)
+                  !WindowReader.focusIsInWeb(pid: pid) else { return nil }
+            if let page = WindowReader.page(pid: pid) { return LeavingPage(address: page.address) }
+            // 浏览器此刻没有网页（Safari 的起始页是原生界面）：等网页出现。
+            return isBrowser ? LeavingPage(address: nil) : nil
         }
     }
 
@@ -576,15 +621,16 @@ extension AIGuideService {
         while true {
             let page = await Self.touching(pid) { WindowReader.page(pid: pid) }
             try stillGoing(client, generation)
-            guard let page else { return nil }
+            if page == nil, leaving == nil { return nil }
+            let isLoading = page?.isLoading ?? false
             // 只认网页自己的地址变没变：地址栏的字、「正在加载」在旧页面上就会变。
-            if page.address != leaving?.address { hasLeft = true }
-            let state = "left \(hasLeft) loading \(page.isLoading)"
+            if let page, page.address != leaving?.address { hasLeft = true }
+            let state = "left \(hasLeft) loading \(isLoading)"
             if leaving != nil, state != lastState {
                 Self.pageLog.notice("page after return: \(state, privacy: .public) at \(Date().timeIntervalSince(start), format: .fixed(precision: 1))s")
                 lastState = state
             }
-            if hasLeft, !page.isLoading { return nil }
+            if hasLeft, !isLoading { return nil }
             guard Date().timeIntervalSince(start) < (leaving == nil ? 4 : 8) else {
                 return hasLeft ? "The page is still loading, so this may be incomplete. Look again in a moment."
                     : "The page has not changed yet. It may still be loading: this is the old page. Look again before you do anything else."

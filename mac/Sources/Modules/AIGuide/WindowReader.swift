@@ -44,6 +44,8 @@ enum WindowReader {
         let otherWindows: [(id: Int, title: String?)]
         /// 截图时要放进去的窗：它自己，加上全屏时拆出去的工具栏。
         var pictureWindows: [Int] = []
+        /// 长列表里露在外面的才读，没读的有这么多行。
+        var hiddenRows = 0
     }
 
     enum ScreenshotAnswer { case allowed, passwordField, unsure }
@@ -161,23 +163,18 @@ enum WindowReader {
                     truncated: walker.truncated, screenshot: answer,
                     otherWindows: windows.filter { $0.window.id != chosen.window.id }
                         .map { ($0.window.id, string(copy($0.handle, kAXTitleAttribute))) },
-                    pictureWindows: pictureWindows(chosen.window.id))
+                    pictureWindows: pictureWindows(chosen.window.id), hiddenRows: walker.hiddenRows)
     }
 
-    /// 只找密码框，别的都不看，所以能走得比清单远得多。没走完、或有元素没回话 = 说不准。
+    /// 只找密码框，别的都不看，所以能走得比清单远得多。找到才不给画面；页面太大没走完就放行：密码框在画面上只显示圆点。
     private static func findSecureField(_ root: AXUIElement) -> ScreenshotAnswer {
-        // 大网页（GitHub PR）一秒多走不完，走不完就只能说「不确定」。
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(2)
         var stack = [root]
-        var seen = 0
-        while let handle = stack.popLast() {
-            seen += 1
-            guard seen <= 30_000, Date() < deadline else { return .unsure }
+        while let handle = stack.popLast(), Date() < deadline {
             var ref: CFArray?
-            let status = AXUIElementCopyMultipleAttributeValues(handle, [kAXSubroleAttribute, kAXChildrenAttribute] as CFArray,
-                                                                AXCopyMultipleAttributeOptions(), &ref)
-            if status == .cannotComplete { return .unsure }
-            guard status == .success, let values = ref as? [AnyObject], values.count == 2 else { continue }
+            guard AXUIElementCopyMultipleAttributeValues(handle, [kAXSubroleAttribute, kAXChildrenAttribute] as CFArray,
+                                                         AXCopyMultipleAttributeOptions(), &ref) == .success,
+                  let values = ref as? [AnyObject], values.count == 2 else { continue }
             if (values[0] as? String) == (kAXSecureTextFieldSubrole as String) { return .passwordField }
             stack += values[1] as? [AXUIElement] ?? []
         }
@@ -196,6 +193,8 @@ enum WindowReader {
         var webAreas = 0
         var truncated = false
         var hasSecureField = false
+        /// 长列表里没读的行。
+        var hiddenRows = 0
         /// 有的 App 把同一个按钮报两遍（Brave 全屏时的工具栏）。
         private var listed: Set<String> = []
 
@@ -239,7 +238,7 @@ enum WindowReader {
             // 先占住位置，保证父在前子在后（名字可能要等子树走完才知道）。
             let slot = items.count
             var texts: [String] = []
-            for child in node.children {
+            for child in children(of: node, handle, depth: depth, inWeb: inWeb) {
                 let found = visit(child, depth: depth + 1, clip: clip, inMenu: inMenu, inWeb: inWeb,
                                   insideControl: insideControl || isControl)
                 if texts.count < 4 { texts += found }
@@ -252,10 +251,39 @@ enum WindowReader {
                 return text.map { [$0] } ?? []
             }
             if isControl {
-                let name = node.name ?? (texts.isEmpty ? nil : texts.joined(separator: " "))
-                add(node, handle, name: name, value: node.value, clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot)
+                let inner = texts.isEmpty ? nil : texts.joined(separator: " ")
+                // 输入框里的字是内容，不是名字：打完字名字不能跟着变。
+                let isField = TextInsertionPolicy.textRoles.contains(node.role)
+                add(node, handle, name: node.name ?? (isField ? nil : inner), value: node.value ?? (isField ? inner : nil), clip: clip, inMenu: inMenu, inWeb: inWeb, at: slot)
             }
+            if node.role == "AXRow", !inWeb, query.isEmpty { mergeRow(node, handle, from: slot, clip: clip, inMenu: inMenu) }
             return node.name.map { [$0] } ?? texts
+        }
+
+        /// 列表的一行只有几段字（一封邮件的发件人、时间、标题、摘要）：合成一条，点哪都是选中这一行。
+        /// 带过滤词时不合：只剩对得上的那几段，名字就和重新读的对不上了。
+        private mutating func mergeRow(_ row: Node, _ handle: AXUIElement, from slot: Int, clip: CGRect, inMenu: Bool) {
+            guard slot < items.count, items[slot...].allSatisfy({ $0.element.role == "AXStaticText" }) else { return }
+            let texts = items[slot...].compactMap(\.element.name)
+            guard let first = texts.first else { return }
+            items.removeSubrange(slot...)
+            let rest = (row.selected ? ["selected"] : []) + texts.dropFirst()
+            add(row, handle, name: first, value: rest.isEmpty ? nil : rest.joined(separator: " · "), clip: clip, inMenu: inMenu, inWeb: false, at: slot)
+        }
+
+        /// 往下读哪些。长列表只读露出来的行（几千封邮件读不完，也不该都交出去）；窗口里先读工具栏，免得名额被列表用光。
+        private mutating func children(of node: Node, _ handle: AXUIElement, depth: Int, inWeb: Bool) -> [AXUIElement] {
+            if !inWeb, query.isEmpty, ["AXTable", "AXOutline", "AXList"].contains(node.role), node.children.count > 20 {
+                var visible = WindowReader.elements(WindowReader.copy(handle, kAXVisibleRowsAttribute))
+                if visible.isEmpty { visible = WindowReader.elements(WindowReader.copy(handle, kAXVisibleChildrenAttribute)) }
+                if !visible.isEmpty, visible.count < node.children.count {
+                    hiddenRows += node.children.count - visible.count
+                    return (WindowReader.element(WindowReader.copy(handle, kAXHeaderAttribute)).map { [$0] } ?? []) + visible
+                }
+            }
+            guard depth == 0, node.children.count <= 40 else { return node.children }
+            let isToolbar = node.children.map { WindowReader.string(WindowReader.copy($0, kAXRoleAttribute)) == "AXToolbar" }
+            return zip(node.children, isToolbar).filter(\.1).map(\.0) + zip(node.children, isToolbar).filter { !$0.1 }.map(\.0)
         }
 
         private mutating func add(_ node: Node, _ handle: AXUIElement, name: String?, value: String?, clip: CGRect, inMenu: Bool, inWeb: Bool,
@@ -469,7 +497,10 @@ enum WindowReader {
     /// 键盘焦点所在的元素：类型、是不是密码框。
     static func focusedField(pid: pid_t) -> (role: String, secure: Bool)? {
         guard let focused = element(copy(application(pid), kAXFocusedUIElementAttribute)) else { return nil }
-        return (string(copy(focused, kAXRoleAttribute)) ?? "", string(copy(focused, kAXSubroleAttribute)) == (kAXSecureTextFieldSubrole as String))
+        let role = string(copy(focused, kAXRoleAttribute)) ?? ""
+        // 邮件正文这类整块可编辑的网页，角色不是文本框，照样能打字。
+        return (!TextInsertionPolicy.textRoles.contains(role) && isEditable(focused) ? "AXTextArea" : role,
+                string(copy(focused, kAXSubroleAttribute)) == (kAXSecureTextFieldSubrole as String))
     }
 
     static func focusIsSecure(pid: pid_t) -> Bool {
@@ -478,6 +509,11 @@ enum WindowReader {
     }
 
     /// 光标在这个元素（或它里面、外面一层的输入框）里。
+    /// 在可编辑的网页内容里（contenteditable、邮件正文）。
+    private static func isEditable(_ handle: AXUIElement) -> Bool {
+        ["AXHighestEditableAncestor", "AXEditableAncestor"].contains { element(copy(handle, $0)) != nil }
+    }
+
     static func isFocused(_ handle: AXUIElement, pid: pid_t) -> Bool {
         var current = element(copy(application(pid), kAXFocusedUIElementAttribute))
         for _ in 0..<4 {
@@ -524,7 +560,8 @@ enum WindowReader {
                 let cleaned = GuideText.oneLine(String(text.prefix(400)), limit: GuideText.maxValueLength)
                 return cleaned.isEmpty ? nil : cleaned
             }
-            role = values[0] as? String ?? ""
+            let raw = values[0] as? String ?? ""
+            role = raw == "AXWebArea" && WindowReader.isEditable(handle) ? "AXTextArea" : raw
             secure = (values[1] as? String) == (kAXSecureTextFieldSubrole as String)
             let isField = role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox"
             name = text(2) ?? text(3) ?? (isField ? text(11) : nil) ?? text(4)
