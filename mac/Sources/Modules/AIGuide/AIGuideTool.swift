@@ -21,6 +21,12 @@ final class AIGuideTool: ToolModule {
         return items
     }
 
+    /// `open_app` 打开 Baobox 自己时用：菜单栏 App 没有主窗口。
+    static func openSettings() {
+        guard let registry = AppDelegate.shared?.registry else { return }
+        SettingsWindowController.shared.show(registry: registry, tab: nil)
+    }
+
     func hotkeys() -> [HotkeyDefinition] { [] }
 
     func settingsTab() -> AnyView { AnyView(AIGuideSettingsView()) }

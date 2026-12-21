@@ -200,7 +200,7 @@ final class AIGuideService: ObservableObject {
         let isDock = bundleID == WindowReader.dockBundleID
         let pid = app.processIdentifier
         let name = Self.name(of: app)
-        let result = await Self.inBackground {
+        let result = await Self.touching(pid) {
             Result {
                 isDock ? try WindowReader.scanDock(pid: pid, query: arguments.query ?? "")
                     : try WindowReader.scan(pid: pid, windowID: arguments.window, query: arguments.query ?? "", screenshot: arguments.screenshot)
@@ -259,18 +259,19 @@ final class AIGuideService: ObservableObject {
     }
 
     private func listApps(client: String) async -> MCPToolResult {
-        let own = ProcessInfo.processInfo.processIdentifier
+        let own = Self.ownPID
         let apps = Dictionary(NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
         var seen: [pid_t] = []
-        for window in WindowReader.screenWindows() where window.layer == 0 && window.pid != own && window.frame.width >= 100
-            && window.frame.height >= 60 && !seen.contains(window.pid) && apps[window.pid]?.activationPolicy == .regular {
+        for window in WindowReader.screenWindows() where window.layer == 0 && window.frame.width >= 100
+            && window.frame.height >= 60 && !seen.contains(window.pid) && (window.pid == own || apps[window.pid]?.activationPolicy == .regular) {
             seen.append(window.pid)
         }
         // 标题也算内容：没允许过的 App 只给名字。
         let allowed = seen.filter { pid in
             apps[pid].map { mayLook(client, $0.bundleIdentifier ?? Self.name(of: $0)) } ?? false
         }
-        let titles = await Self.inBackground { Dictionary(uniqueKeysWithValues: allowed.map { ($0, WindowReader.titles(pid: $0)) }) }
+        var titles = await Self.inBackground { Dictionary(uniqueKeysWithValues: allowed.filter { $0 != own }.map { ($0, WindowReader.titles(pid: $0)) }) }
+        if allowed.contains(own) { titles[own] = WindowReader.titles(pid: own) }
         var lines = ["Apps with a window on the current desktop, front to back:"]
         for pid in seen {
             guard let app = apps[pid] else { continue }
@@ -300,9 +301,8 @@ final class AIGuideService: ObservableObject {
 
     /// 按 bundle id、显示名、App 文件名找（系统是中文时「Notes」也要找得到「备忘录」）；都不完全相同再看包含。
     static func resolve(_ wanted: String, exactOnly: Bool = false) -> Result<NSRunningApplication, GuideArgumentError> {
-        let own = ProcessInfo.processInfo.processIdentifier
         let key = wanted.lowercased().replacingOccurrences(of: ".app", with: "", options: [.anchored, .backwards])
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.processIdentifier != own && $0.activationPolicy != .prohibited }
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }
         func names(_ app: NSRunningApplication) -> [String] {
             [app.bundleIdentifier, app.localizedName, app.bundleURL?.deletingPathExtension().lastPathComponent].compactMap { $0?.lowercased() }
         }
@@ -391,6 +391,14 @@ final class AIGuideService: ObservableObject {
         case .offscreen: return .error("offscreen: nothing was drawn because the element is scrolled out of view. Tell the user which way to scroll, then look again.")
         case .notVisible: return .error("not_visible: the window is not on the current desktop. Ask the user to bring \(snapshot.appName) to the front, then look again.")
         }
+    }
+
+    nonisolated static let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    /// 读、动某个 App 的界面：别的 App 在后台（它可能不回话），Baobox 自己的在主线程 ——
+    /// 对自己进程的 AX 调用不走进程间通信，就在调用它的线程上跑界面代码（2026-12-21 实测）。
+    static func touching<T>(_ pid: pid_t, _ work: @escaping () -> T) async -> T {
+        pid == ownPID ? work() : await inBackground(work)
     }
 
     nonisolated static func inBackground<T>(_ work: @escaping () -> T) async -> T {

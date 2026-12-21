@@ -75,9 +75,11 @@ extension AIGuideService {
         let handle = try self.handle(subject), inWeb = subject.item?.inWeb == true
         let point = CGPoint(x: rect.midX, y: rect.midY)
         try ready(subject, client, generation)
-        let done = await Self.inBackground { () -> Bool in
-            // 原生控件直接按，不动鼠标；网页里的「按」常常没反应，用真的点击。
-            if !arguments.right, !arguments.double, !inWeb, WindowReader.canPress(handle), GuideInput.press(handle) { return true }
+        let isOwn = subject.pid == Self.ownPID
+        let done = await Self.touching(subject.pid) { () -> Bool in
+            // 原生控件直接按，不动鼠标；网页里的「按」常常没反应，用真的点击。Baobox 自己的也用真的点击：
+            // 「按」会当场跑完按钮的动作，弹出对话框的话就卡在这里了。
+            if !arguments.right, !arguments.double, !inWeb, !isOwn, WindowReader.canPress(handle), GuideInput.press(handle) { return true }
             guard GuideInput.hits(point, handle) else { return false }
             GuideInput.click(at: point, right: arguments.right, double: arguments.double)
             return true
@@ -98,21 +100,32 @@ extension AIGuideService {
         let handle = try self.handle(subject), pid = subject.pid
         let point = CGPoint(x: rect.midX, y: rect.midY)
         try ready(subject, client, generation)
-        let focused = await Self.inBackground { () -> Bool in
-            GuideInput.focus(handle)
-            if WindowReader.waitForFocus(handle, pid: pid) { return true }
-            guard GuideInput.hits(point, handle) else { return false }
-            GuideInput.click(at: point, right: false, double: false)
-            return WindowReader.waitForFocus(handle, pid: pid)
+        func isFocused() async -> Bool {
+            for _ in 0..<6 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if await Self.touching(pid, { WindowReader.isFocused(handle, pid: pid) }) { return true }
+            }
+            return false
+        }
+        await Self.touching(pid) { GuideInput.focus(handle) }
+        var focused = await isFocused()
+        if !focused {
+            try ready(subject, client, generation)
+            let clicked = await Self.touching(pid) { () -> Bool in
+                guard GuideInput.hits(point, handle) else { return false }
+                GuideInput.click(at: point, right: false, double: false)
+                return true
+            }
+            if clicked { focused = await isFocused() }
         }
         guard focused else { throw Self.stop("Could not put the cursor in this field. Click it, look again, then type.") }
         try ready(subject, client, generation)
         // 已经是这段字了：再写一遍，有的输入框会变成两份。
-        if arguments.replace, await Self.inBackground({ WindowReader.value(of: handle) }) == arguments.text {
+        if arguments.replace, await Self.touching(pid, { WindowReader.value(of: handle) }) == arguments.text {
             return await finish("typed", label, subject, client, generation)
         }
         if arguments.replace {
-            await Self.inBackground {
+            await Self.touching(pid) {
                 if let key = try? GuideKey(parsing: "cmd+a") { GuideInput.press(key, pid: pid) }
                 usleep(80_000)
             }
@@ -139,7 +152,7 @@ extension AIGuideService {
         try await permit(subject, client, generation)
         let pid = subject.pid
         func verdict(_ key: GuideKey) async -> GuideActionPolicy.Verdict {
-            let inPassword = await Self.inBackground { WindowReader.focusIsSecure(pid: pid) } || IsSecureEventInputEnabled()
+            let inPassword = await Self.touching(pid) { WindowReader.focusIsSecure(pid: pid) } || IsSecureEventInputEnabled()
             return GuideActionPolicy.press(key, inPassword: inPassword, bundleID: subject.bundleID)
         }
         let all = arguments.keys.map(\.text).joined(separator: " ")
@@ -157,7 +170,7 @@ extension AIGuideService {
                 if case .forbidden(let reason) = await verdict(key) { throw Self.stop(reason) }
                 try await checkPage(subject)
                 try ready(subject, client, generation)
-                await Self.inBackground { GuideInput.press(key, pid: pid) }
+                await Self.touching(pid) { GuideInput.press(key, pid: pid) }
                 pressed.append(key.text)
             }
         } catch let stop as Stop where !pressed.isEmpty {
@@ -175,7 +188,7 @@ extension AIGuideService {
         let rect = try await approach(subject, client, generation)
         let point = CGPoint(x: rect.midX, y: rect.midY), handle = try self.handle(subject)
         try ready(subject, client, generation)
-        let done = await Self.inBackground { () -> Bool in
+        let done = await Self.touching(subject.pid) { () -> Bool in
             guard GuideInput.hits(point, handle) else { return false }
             GuideInput.scroll(at: point, dx: arguments.dx, dy: arguments.dy)
             return true
@@ -192,7 +205,9 @@ extension AIGuideService {
         if url == nil { url = await Self.inBackground { Self.installedApp(named: wanted) } }
         // 只有名字对得上一部分的放最后：没开微信时，不能打开正在运行的「微信开发者工具」。
         if url == nil, case .success(let running) = Self.resolve(wanted), running.activationPolicy == .regular { url = running.bundleURL }
-        guard let url, let bundleID = Bundle(url: url)?.bundleIdentifier, bundleID != Bundle.main.bundleIdentifier else {
+        let own = Bundle.main.bundleIdentifier
+        if url == nil, [own, "baobox"].contains(wanted.lowercased()) { url = Bundle.main.bundleURL }
+        guard let url, let bundleID = Bundle(url: url)?.bundleIdentifier else {
             throw Self.stop("No app called \"\(GuideText.oneLine(wanted, limit: 60))\" is installed.")
         }
         let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "", options: [.anchored, .backwards])
@@ -201,6 +216,13 @@ extension AIGuideService {
         // 切 App 会抢走键盘焦点，也等用户停手。
         try await waitForUser(subject, client, generation)
         try ready(subject, client, generation, needsFront: false)
+        if bundleID == own {
+            // 菜单栏 App 没有主窗口：打开设置。
+            AIGuideTool.openSettings()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            subject = Subject(pid: Self.ownPID, bundleID: bundleID, app: name, windowID: nil, item: nil, icon: nil)
+            return await finish("opened", L("aiguide.log.open"), subject, client, generation)
+        }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         // 冷启动可能停在系统的「确定要打开吗」上，一直不回来：不能一直等。
@@ -276,7 +298,7 @@ extension AIGuideService {
     private func checkPage(_ subject: Subject) async throws {
         let pid = subject.pid
         guard GuideActionPolicy.hasProtectedPages(subject.bundleID) else { return }
-        let title = await Self.inBackground { WindowReader.focusedTitle(pid: pid) }
+        let title = await Self.touching(pid) { WindowReader.focusedTitle(pid: pid) }
         if let refusal = GuideActionPolicy.appRefusal(bundleID: subject.bundleID, windowTitle: title) { throw Self.stop(refusal) }
     }
 
@@ -291,7 +313,7 @@ extension AIGuideService {
         let pid = subject.pid
         var place = "\(subject.windowID ?? 0) " + (subject.item.map { "\($0.element.frameCG)" } ?? "")
         // 按键没有位置，认窗口标题：聊天 App 换了会话，标题就变了。
-        if subject.item == nil { place += await Self.inBackground { WindowReader.focusedTitle(pid: pid) } ?? "" }
+        if subject.item == nil { place += await Self.touching(pid) { WindowReader.focusedTitle(pid: pid) } ?? "" }
         let key = ["confirm", client, subject.bundleID, label, place].joined(separator: "\u{1F}")
         usedApproval = true
         if let until = approvals[key], Date() < until { return }
@@ -309,7 +331,7 @@ extension AIGuideService {
     /// 元素此刻的样子；名字或类型和 `look` 时不一样就不动。
     private func liveElement(_ subject: Subject) async throws -> GuideElement {
         guard let item = subject.item else { throw Self.stop("target_gone: look again.") }
-        let live = await Self.inBackground { WindowReader.reread(item) }
+        let live = await Self.touching(subject.pid) { WindowReader.reread(item) }
         guard let live, live.role == item.element.role, live.name == item.element.name else {
             throw Self.stop("target_changed: the element is gone or is something else now. Look again.")
         }
@@ -329,14 +351,14 @@ extension AIGuideService {
         var isClear = false
         if case .visible(let rect) = now, isFront {
             // 同一个 App 的另一扇窗也可能盖着它。
-            isClear = await Self.inBackground { GuideInput.hits(CGPoint(x: rect.midX, y: rect.midY), item.handle) }
+            isClear = await Self.touching(subject.pid) { GuideInput.hits(CGPoint(x: rect.midX, y: rect.midY), item.handle) }
         }
         if !isClear, item.element.place != .openMenu {
             try await bringForward(subject, client, generation)
             now = await sight()
         }
         if case .scrolledOff = now {
-            await Self.inBackground { GuideInput.scrollToVisible(item.handle) }
+            await Self.touching(subject.pid) { GuideInput.scrollToVisible(item.handle) }
             try? await Task.sleep(nanoseconds: 400_000_000)
             now = await sight()
         }
@@ -345,6 +367,8 @@ extension AIGuideService {
         try? await Task.sleep(nanoseconds: 400_000_000)
         _ = try await liveElement(subject)
         try await checkPage(subject)
+        // 圈是 Baobox 自己的窗口：点自己的界面时别让它挡在前面。
+        if subject.pid == Self.ownPID { GuideSession.shared.hideRing() }
         return try rect(await sight(), subject)
     }
 
@@ -371,7 +395,8 @@ extension AIGuideService {
         let pid = subject.pid, handle = subject.item?.handle
         func isFront() -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
         if isFront(), handle == nil { return }
-        await Self.inBackground { GuideInput.bringForward(pid: pid, window: handle.flatMap(WindowReader.window(of:))) }
+        if pid == Self.ownPID { NSApp.activate(ignoringOtherApps: true) }
+        await Self.touching(pid) { GuideInput.bringForward(pid: pid, window: handle.flatMap(WindowReader.window(of:))) }
         for _ in 0..<15 where !isFront() { try? await Task.sleep(nanoseconds: 100_000_000) }
         guard isFront() else { throw Self.stop("\(subject.app) could not be brought to the front. Use open_app, then look again.") }
         // 前台刚换，等窗口画完。

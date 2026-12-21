@@ -35,7 +35,8 @@ click, type, press keys, scroll and open apps for you.
 - It can sign in to websites with your password manager, but never reads password fields or types passwords
 - **esc** has no effect while the cursor is in a password field; press **Stop** instead
 - Letting it operate a terminal means letting it run commands
-- It never touches the privacy and password pages of System Settings
+- It never touches the Privacy & Security and Touch ID & Password pages of System Settings
+- It can operate Baobox itself, but never the permission prompts
 - Settings lists the recent actions
 
 ## Permissions

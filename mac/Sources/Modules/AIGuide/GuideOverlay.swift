@@ -166,6 +166,11 @@ final class GuideOverlay: ObservableObject {
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.mouseDown(at: NSEvent.mouseLocation) }
         }) { monitors.append(monitor) }
+        // 指着 Baobox 自己的窗口时，点击只有本地监听看得到。
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.mouseDown(at: NSEvent.mouseLocation) }
+            return event
+        }) { monitors.append(monitor) }
         // 展开的菜单可以按住拖过去再松手，那样只有「松开」落在目标上。
         if case .element(_, .openMenu, _)? = session?.marker.source,
            let monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp, handler: { [weak self] _ in
@@ -259,11 +264,7 @@ final class GuideOverlay: ObservableObject {
 
     static func look(_ source: Source, pid: pid_t, windowID: Int) async -> Sight {
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: sight(source, pid: pid, windowID: windowID, frontmost: frontmost))
-            }
-        }
+        return await AIGuideService.touching(pid) { sight(source, pid: pid, windowID: windowID, frontmost: frontmost) }
     }
 
     private nonisolated static func sight(_ source: Source, pid: pid_t, windowID: Int, frontmost: pid_t?) -> Sight {
@@ -304,10 +305,9 @@ final class GuideOverlay: ObservableObject {
             }
         }
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        let own = ProcessInfo.processInfo.processIdentifier
         // 最上面那扇普通窗口是不是这个 App 的（它自己弹的面板、弹窗也算）。
         let top = windows.first { $0.layer == 0 && $0.frame.contains(center) }
-        if let top, top.pid != pid || top.pid == own { return .covered(frame) }
+        if let top, top.pid != pid { return .covered(frame) }
         return .visible(frame)
     }
 }

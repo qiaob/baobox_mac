@@ -351,18 +351,13 @@ enum WindowReader {
         return string(copy(focused, kAXSubroleAttribute)) == (kAXSecureTextFieldSubrole as String)
     }
 
-    /// 等光标进到这个元素（或它里面、外面一层的输入框）。最多 0.6 秒。
-    static func waitForFocus(_ handle: AXUIElement, pid: pid_t) -> Bool {
-        let app = application(pid)
-        for _ in 0..<6 {
-            Thread.sleep(forTimeInterval: 0.1)
-            guard let focused = element(copy(app, kAXFocusedUIElementAttribute)) else { continue }
-            var current: AXUIElement? = focused
-            for _ in 0..<4 {
-                guard let node = current else { break }
-                if CFEqual(node, handle) { return true }
-                current = element(copy(node, kAXParentAttribute))
-            }
+    /// 光标在这个元素（或它里面、外面一层的输入框）里。
+    static func isFocused(_ handle: AXUIElement, pid: pid_t) -> Bool {
+        var current = element(copy(application(pid), kAXFocusedUIElementAttribute))
+        for _ in 0..<4 {
+            guard let node = current else { return false }
+            if CFEqual(node, handle) { return true }
+            current = element(copy(node, kAXParentAttribute))
         }
         return false
     }

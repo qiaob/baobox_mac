@@ -1,14 +1,24 @@
 import AppKit
 import ApplicationServices
 
-/// 真的点、按、滚（docs/ai-guide/ACTIONS.md §1）。**后台线程调用**。要不要做、能不能做由 `AIGuideActions` 先判断。
+/// 真的点、按、滚（docs/ai-guide/ACTIONS.md §1）。**经 `AIGuideService.touching` 调用**。要不要做、能不能做由 `AIGuideActions` 先判断。
 enum GuideInput {
     /// 点这个位置会不会点到它：那里最上面的元素得是它、它里面的，或者只能认到它外面那层（有的 App 认不细）。
     /// 同一个 App 的另一扇窗、网页里后弹出来的遮罩盖住它时返回 false。
     static func hits(_ point: CGPoint, _ handle: AXUIElement) -> Bool {
-        // 不给系统级元素设超时：那会改掉整个进程的 AX 超时。
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(handle, &pid) == .success else { return false }
+        // 别的 App 的窗口盖着：普通窗口，或者浮在上面的小窗（画中画之类；盖满屏幕的透明窗不算）。
+        // 不问系统级元素「这里是谁」：那里要是 Baobox 自己的窗口（宠物），会在后台线程跑到自己的界面代码里。
+        for window in WindowReader.screenWindows() where window.frame.contains(point) {
+            // 列表是从前到后的：先碰到它自己的，就没被盖住。
+            if window.pid == pid { break }
+            let isFloating = (1..<Int(CGWindowLevelForKey(.dockWindow))).contains(window.layer) && window.pid != AIGuideService.ownPID
+                && WindowReader.nearestScreen(to: window.frame).map { window.frame.width < $0.width * 0.9 || window.frame.height < $0.height * 0.9 } ?? false
+            if window.layer == 0 || isFloating { return false }
+        }
         var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &found) == .success, let found else { return false }
+        guard AXUIElementCopyElementAtPosition(WindowReader.application(pid), Float(point.x), Float(point.y), &found) == .success, let found else { return false }
         AXUIElementSetMessagingTimeout(found, 0.5)
         if WindowReader.contains(handle, found) || WindowReader.contains(found, handle) { return true }
         // 盖在它上面的一行字、一个图标（同一扇窗、不超出它、自己不能点）：点下去还是它。
