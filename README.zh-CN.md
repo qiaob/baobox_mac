@@ -50,7 +50,7 @@ macOS 14+   ·   Swift 5.9   ·   零第三方 Swift 依赖   ·   默认数据�
 | [窗口管理](docs/manual/window-manager.md) | ⌃⌥ 系列 | 半屏 / 四分屏 / 最大化 / 居中 / 跨屏，13 个动作 + 布局快照 |
 | [菜单栏](docs/manual/menubar.md) | 出厂不绑定 | 给菜单栏图标选显示 / 隐藏，隐藏的和被刘海挡住的在 Baobox 菜单顶部点得到 |
 | [键盘点击](docs/manual/keyboard-nav.md) | ⌘⇧空格 | 给可点元素打字母标签，敲字母即点击；另有键盘滚动 |
-| [AI 指引](docs/manual/ai-guide.md) | — | 不会用某个软件时，让 Claude Code、Codex 等 AI 在屏幕上圈出该点哪里，由你自己点 |
+| [AI 指引](docs/manual/ai-guide.md) | — | 不会用某个软件时，让 Claude Code、Codex 等 AI 在屏幕上圈出该点哪里；也可以允许它替你点、打字 |
 | [会议](docs/meeting/REQUIREMENTS.md) | 出厂不绑定 | 下场会议倒计时、一键入会、自动检测会议、本地转录、纪要与行动项 |
 | [字幕与同传](docs/manual/live-translate.md) | 出厂不绑定 | 麦克风 / 系统声音实时字幕与翻译（21 种语言）、AI 纠错、把译文读进会议；已并入「会议」 |
 | [划词助手](docs/selection-translate/ASSISTANT.md) | 出厂不绑定 | 任意 App 里选中文字弹出动作条：翻译、学习、润色、改写、地道英文、解释、总结 |

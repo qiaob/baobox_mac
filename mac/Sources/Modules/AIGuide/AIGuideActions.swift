@@ -170,6 +170,8 @@ extension AIGuideService {
         let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "", options: [.anchored, .backwards])
         var subject = Subject(pid: 0, bundleID: bundleID, app: name, windowID: nil, item: nil, icon: NSWorkspace.shared.icon(forFile: url.path))
         try await permit(subject, client, generation)
+        // 切 App 会抢走键盘焦点，也等用户停手。
+        try await waitForUser(subject, client, generation)
         try ready(subject, client, generation, needsFront: false)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -241,7 +243,9 @@ extension AIGuideService {
         case .forbidden(let reason): throw Self.stop(reason)
         case .confirm: break
         }
-        let key = ["confirm", client, subject.bundleID, label].joined(separator: "\u{1F}")
+        // 带上位置：给这个「删除」的许可不能用到另一个「删除」上。
+        let place = subject.item.map { "\($0.element.frameCG)" } ?? ""
+        let key = ["confirm", client, subject.bundleID, label, place].joined(separator: "\u{1F}")
         if let until = approvals.removeValue(forKey: key), Date() < until { return }
         let answer = await GuideConsentPanel.shared.ask(.confirm(app: subject.app, action: label), client: client, icon: subject.icon, key: key) { [weak self] answer in
             if answer == .once { self?.approvals[key] = Date().addingTimeInterval(120) }

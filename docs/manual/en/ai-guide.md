@@ -6,7 +6,7 @@ Menu bar → **AI Guide**. Off by default, no shortcut.
 
 When you don't know your way around an app, let an AI **circle what to click** right on your screen. It can read which
 buttons a window has, draws a ring and writes one line; you do the clicking, then it points at the next step.
-It **cannot** click, type or scroll for you.
+To let it act for you, there is a separate switch; see “Let AI act for you”.
 
 Any AI that supports MCP over HTTP can use it: Claude Code, Codex and Cursor connect with one button, others with a
 copied config.
@@ -21,6 +21,19 @@ copied config.
 
 If the app isn't open yet, or is on another desktop, it circles the app's Dock icon first. If the window is covered, no ring is drawn and the bubble asks you to switch to it; if the target is scrolled out of
 view, it asks you to scroll back.
+
+## Let AI act for you
+
+In Settings → AI Guide, turn on **Let AI click and type** (off by default) and restart the AI's session. It can then
+click, type, press keys, scroll and open apps for you.
+
+- The first time for each app you are asked: **Don't Allow / Allow for 1 Hour**
+- Anything hard to undo (delete, send, pay, publish) is asked every time. This goes by the button's name, so it can miss some
+- It circles the target before each action, and a bar at the top of the screen shows that it is working
+- **esc** or **Stop** ends it at once; it has to ask you again afterwards
+- It waits while you are using the mouse or keyboard
+- It never touches password fields, password managers, the privacy and password pages of System Settings, or terminals
+- Settings lists the recent actions
 
 ## Permissions
 
