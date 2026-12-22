@@ -762,7 +762,7 @@ extension AIGuideService {
 
     private func waitForUser(_ subject: Subject, _ client: String, _ generation: Int) async throws {
         GuideOverlay.shared.clear()
-        GuideSession.shared.begin(client: client, app: subject.app)
+        GuideSession.shared.begin(client: client, app: subject.app, pid: subject.pid)
         let quiet = await GuideSession.shared.waitUntilQuiet()
         try stillGoing(client, generation)
         guard quiet else { throw Self.stop("user_active: the user is using the mouse or keyboard, so nothing was done. Try again in a moment.") }
@@ -879,7 +879,7 @@ extension AIGuideService {
         var note: String?, window: Int?
         do {
             try stillGoing(client, generation)
-            GuideSession.shared.begin(client: client, app: subject.app)
+            GuideSession.shared.begin(client: client, app: subject.app, pid: subject.pid)
             if let watch, leaving == nil {
                 let text = await readRegion(watch, settle: true)
                 try stillGoing(client, generation)

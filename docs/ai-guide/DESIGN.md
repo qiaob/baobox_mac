@@ -93,8 +93,8 @@ Baobox 在本机开一个 MCP 服务。任何支持 MCP 的 AI（Claude Code、C
       MCPClientRegistration.swift  注册进 Claude Code / Codex / Cursor（从 CaptureMCPServer 抽出，加请求头；要用两个助手的配置路径，所以不在 Core）
     Modules/AIGuide/
       AIGuideTool.swift        ToolModule：菜单、设置
-      AIGuideServer.swift      三个工具的声明、开关、端口
-      AIGuideService.swift     三个工具的实现、最近 8 次 look 的元素句柄、授权
+      AIGuideServer.swift      所有工具的声明、开关、端口
+      AIGuideService.swift     look / point / clear 的实现、最近 8 次 look 的元素句柄、授权
       AIGuideTokens.swift      每个客户端一个令牌（钥匙串 + 内存）
       GuideConsentPanel.swift  「某 AI 想看某 App」的弹窗
       WindowReader.swift       扫元素（带名字、类型、状态）

@@ -208,8 +208,11 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertEqual(find("下一步", in: [element("AXGroup", "下一步"), element("AXButton", "下一步")]), .one(1))
         let row = [element("AXStaticText", "李四", 100, 50), element("AXStaticText", "张三", 0, 50), element("AXStaticText", "别的行", 0, 90)]
         XCTAssertEqual(GuideFinder.rowText(of: two[1], in: row), "张三 | 李四")
+        // 按钮里的字和按钮同名，说一遍没有用。
+        XCTAssertEqual(GuideFinder.rowText(of: two[1], in: row + [element("AXStaticText", "删除", 0, 50)]), "张三 | 李四")
         // 打开的菜单里的选项优先；下拉框自己不算选项。
         XCTAssertEqual(find("上海", .option, in: [element("AXPopUpButton", "上海"), element("AXStaticText", "上海"), element("AXMenuItem", "上海", 0, 0, .openMenu)]), .one(2))
+        XCTAssertEqual(find("上海", .option, in: [element("AXButton", "上海"), element("AXMenuItem", "上海", 0, 0, .openMenu)]), .one(1))
         // 没名字的输入框按旁边的字认：先右边，再下面；有自己名字的不抢。
         let form = [element("AXStaticText", "姓名：*"), element("AXTextField", nil, 100, 0), element("AXTextField", nil, 0, 25),
                     element("AXStaticText", "备注", 0, 60), element("AXTextArea", nil, 0, 85), element("AXTextField", "电话", 100, 60)]
@@ -255,6 +258,9 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertEqual(GuideSlider.knob(in: wide, value: 100, min: 0, max: 100), CGPoint(x: 310, y: 60))
         XCTAssertEqual(GuideSlider.knob(in: tall, value: 100, min: 0, max: 100), CGPoint(x: 10, y: 10))
         XCTAssertNil(GuideSlider.knob(in: wide, value: 1, min: 5, max: 5))
+        // 有的网页报的数值会超出自己的范围：把手还在轨道上。
+        XCTAssertEqual(GuideSlider.knob(in: wide, value: 130, min: 0, max: 100), CGPoint(x: 310, y: 60))
+        XCTAssertEqual(GuideSlider.knob(in: wide, value: -5, min: 0, max: 100), CGPoint(x: 110, y: 60))
     }
 
     func testWhatACoordinateClickHits() {

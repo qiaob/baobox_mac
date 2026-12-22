@@ -143,7 +143,7 @@ extension AIGuideService {
         while true {
             try stillRunning(client, generation)
             // 等的时候状态条和 Esc 也得在。
-            GuideSession.shared.begin(client: client, app: Self.name(of: app))
+            GuideSession.shared.begin(client: client, app: Self.name(of: app), pid: app.processIdentifier)
             // 先只找对得上的（大页面也能找全）；没有再整扇读一遍，按旁边的字认。
             for query in [name, nil] {
                 var raw: [String: Any] = [:]
@@ -186,7 +186,7 @@ extension AIGuideService {
 
     private func isShown(_ text: String, _ app: NSRunningApplication, window: Int?, _ client: String, _ generation: Int) async throws -> Bool? {
         try stillRunning(client, generation)
-        GuideSession.shared.begin(client: client, app: Self.name(of: app))
+        GuideSession.shared.begin(client: client, app: Self.name(of: app), pid: app.processIdentifier)
         let pid = app.processIdentifier
         guard !app.isTerminated else { throw GuideArgumentError(message: "\(Self.name(of: app)) is no longer running") }
         return await Self.touching(pid) {

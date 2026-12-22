@@ -67,7 +67,7 @@ AI 自己的客户端、⌘V（会贴出剪贴板里的东西）、「允许」�
 
 ## 3. 刹车
 
-- 操作期间屏幕上方有一条「Claude Code 正在操作 Brave · 停止」，会躲开目标，停手 30 秒后消失。光标在密码框里时系统不让别的程序看到按键，Esc 不起作用，用「停止」。
+- 操作期间，被操作的窗口所在的那块屏上方有一条「Claude Code 正在操作 Brave · 停止」，会躲开目标，停手 30 秒后消失。没有圈的时候（等待、按键）也跟着窗口走：接两块屏时它曾经出现在另一块上，用户没看见，不知道它在等，也不知道能停（2026-12-22 实测）。光标在密码框里时系统不让别的程序看到按键，Esc 不起作用，用「停止」。
 - **Esc 或「停止」**：手上的动作作废，这个 AI 的操作授权收回，再要操作得重新问。
 - **用户在用鼠标键盘**：等到停手满 1 秒，等 10 秒还没停就回 `user_active`，什么都不做。
 - 叫停或关掉开关时，正在问的操作类弹窗一起撤掉。
@@ -88,7 +88,7 @@ AI 自己的客户端、⌘V（会贴出剪贴板里的东西）、「允许」�
 
 ## 6. 代码
 
-`AIGuideActions.swift`（五个工具、动手前的检查）、`GuideInput.swift`（真的点、按、滚）、`GuideSession.swift`（状态条、Esc、用户动没动）、
+`AIGuideActions.swift`（各个操作工具、动手前的检查）、`AIGuideSteps.swift`（一次交一串步骤，见 `STEPS.md`）、`GuideInput.swift`（真的点、按、滚）、`GuideSession.swift`（状态条、Esc、用户动没动）、
 `Logic/GuideChanges.swift`（只说变化）、`Logic/GuideActionPolicy.swift` / `GuideKey.swift` / `GuideActionArguments.swift`。
 
 ## 实测记录（2026-12-21，另一个 AI 会话在 Brave / Chrome / 文本编辑 / 计算器上跑）

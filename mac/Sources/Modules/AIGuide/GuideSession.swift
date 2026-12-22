@@ -27,11 +27,12 @@ final class GuideSession {
 
     private init() {}
 
-    /// 开始（或接着）一段。
-    func begin(client: String, app: String) {
+    /// 开始（或接着）一段。`pid` = 正在操作的 App。
+    func begin(client: String, app: String, pid: pid_t) {
         if monitors.isEmpty { startMonitors() }
         self.client = client
         showPill(L("aiguide.session.acting \(AIGuideClient.title(client)) \(app)"))
+        movePill(toScreenOf: pid)
         endWork?.cancel()
         let work = DispatchWorkItem { MainActor.assumeIsolated { GuideSession.shared.end() } }
         endWork = work
@@ -144,6 +145,17 @@ final class GuideSession {
         guard let area = screen?.visibleFrame else { return }
         let size = panel.frame.size
         panel.setFrameOrigin(NSPoint(x: (area.midX - size.width / 2).rounded(), y: bottom ? area.minY + 12 : area.maxY - size.height - 12))
+    }
+
+    /// 接了几块屏幕时，跟到这个 App 的窗口所在的那块：没有圈的时候（等待、按键），用户也得在那儿看见它、停得下来。
+    /// 已经在那块上就不动，免得来回跳。
+    private func movePill(toScreenOf pid: pid_t) {
+        guard let pill, NSScreen.screens.count > 1,
+              let window = WindowReader.screenWindows().first(where: { $0.pid == pid && $0.layer == 0 && $0.frame.width >= 100 }) else { return }
+        let frame = Geometry.appKitRect(fromCG: window.frame)
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }), !screen.frame.intersects(pill.frame) else { return }
+        place(pill, on: screen, bottom: false)
     }
 
     /// 跟到目标那块屏幕上；要是正好盖住目标，换到下边。
