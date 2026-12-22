@@ -170,6 +170,15 @@ enum GuideFinder {
         return matches.count > 1 ? .several(matches) : matches.first.map(Found.one) ?? .none
     }
 
+    /// 同名的好几个，靠同一行的字分清是哪个（表格里每行都有「编辑」）。
+    static func rowText(of element: GuideElement, in elements: [GuideElement?]) -> String {
+        let texts = elements.compactMap { $0 }.filter { other in
+            other.role == "AXStaticText" && other.name != element.name && other.place != .offscreen
+                && other.frameCG.midY > element.frameCG.minY && other.frameCG.midY < element.frameCG.maxY
+        }.sorted { $0.frameCG.minX < $1.frameCG.minX }.prefix(3).compactMap(\.name)
+        return GuideText.oneLine(texts.joined(separator: " | "), limit: 80)
+    }
+
     /// 控件自己没有名字：找写着这个名字的字，取它右边同一行最近的，没有再取正下方最近的（勾选框的字在右边，也看左边）。
     private static func byLabel(_ name: String, role: String?, _ elements: [GuideElement?], suits: (GuideElement) -> Bool) -> [Int] {
         let labels = elements.compactMap { $0 }.filter { element in

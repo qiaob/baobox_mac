@@ -112,10 +112,11 @@ enum GuideInk {
         let left = (0..<deepX).last { isLine(column: $0) }.map { $0 + 1 } ?? 0, right = (0..<deepX).last { isLine(column: map.width - 1 - $0) }.map { $0 + 1 } ?? 0
         let top = (0..<deepY).last { isLine(row: $0) }.map { $0 + 1 } ?? 0, bottom = (0..<deepY).last { isLine(row: map.height - 1 - $0) }.map { $0 + 1 } ?? 0
         // 切过的那边再多让一点，圆角、抗锯齿的残边也去掉。
-        func more(_ cut: Int, _ size: Int) -> Int { cut == 0 ? 0 : cut + size / 20 }
-        let x = more(left, map.width), y = more(top, map.height)
+        let extra = min(map.width, map.height) / 20
+        func more(_ cut: Int) -> Int { cut == 0 ? 0 : cut + extra }
+        let x = more(left), y = more(top)
         return CGRect(x: Int(area.minX) + x, y: Int(area.minY) + y,
-                      width: map.width - x - more(right, map.width), height: map.height - y - more(bottom, map.height))
+                      width: map.width - x - more(right), height: map.height - y - more(bottom))
     }
 
     /// 每个点是不是离底色够远。

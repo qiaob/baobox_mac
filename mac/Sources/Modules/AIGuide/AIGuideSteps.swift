@@ -1,8 +1,10 @@
 import AppKit
+import os
 
 /// `run_steps`：一次交来的一串步骤，在本机连着做（docs/ai-guide/STEPS.md）。
 /// 这里只负责找元素和排队；动手的全是原来的 click / type / press，规矩一样。
 extension AIGuideService {
+    private static let stepLog = Logger(subsystem: "com.baobox.app", category: "aiguide")
     private static let runTime: TimeInterval = 60
     /// 要点的东西还没出现、还是灰的，等这么久。
     private static let findTime: TimeInterval = 5
@@ -24,6 +26,8 @@ extension AIGuideService {
                 stopped = "Stopped before step \(index + 1) of \(steps.count): time is up. Call run_steps again with the remaining steps."
                 break
             }
+            let began = Date()
+            defer { Self.stepLog.notice("step \(index + 1) of \(steps.count): \(Date().timeIntervalSince(began), format: .fixed(precision: 1))s") }
             do {
                 done.append("\(index + 1). \(step.label): " + (try await run(step, isFirst: index == 0, app, bundleID: bundleID, window: &window, client, generation)))
             } catch {
@@ -150,8 +154,12 @@ extension AIGuideService {
                     if element.enabled { return (GuideElementID(snapshot: latest.id, index: index + 1), element) }
                     if Date().timeIntervalSince(start) >= Self.findTime { throw GuideArgumentError(message: "it is disabled") }
                 case .several(let indexes):
-                    let lines = indexes.prefix(8).enumerated().compactMap { order, index in
-                        elements[index].map { "nth=\(order + 1): \(GuideElement.shortRole($0.role)) \"\($0.name ?? "")\"" + ($0.place == .offscreen ? " offscreen" : "") }
+                    // 只找名字时读不到同一行别的字：整扇再读一遍。
+                    raw["query"] = nil
+                    _ = await read(app, bundleID: bundleID, LookArguments(raw), client: client)
+                    let around = latestSnapshot(pid: app.processIdentifier, client: client)?.items.map { $0?.element } ?? []
+                    let lines = indexes.prefix(12).enumerated().compactMap { order, index in
+                        elements[index].map { "nth=\(order + 1): \(GuideElement.shortRole($0.role)) \"\($0.name ?? "")\"" + ($0.place == .offscreen ? " offscreen" : "") + Self.rowNote($0, around) }
                     }
                     throw GuideArgumentError(message: "\(indexes.count) elements match equally well. Add nth or role, or use an id: " + lines.joined(separator: "; "))
                 case .none: continue
@@ -164,6 +172,11 @@ extension AIGuideService {
             }
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
+    }
+
+    private static func rowNote(_ element: GuideElement, _ around: [GuideElement?]) -> String {
+        let text = GuideFinder.rowText(of: element, in: around)
+        return text.isEmpty ? "" : " in the row \"\(text)\""
     }
 
     private func isShown(_ text: String, _ app: NSRunningApplication, window: Int?, _ client: String, _ generation: Int) async throws -> Bool {

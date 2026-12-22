@@ -13,7 +13,9 @@ enum GuideGridReader {
             if let text { return clean(text) }
             let cell = grid.cell(index), width = CGFloat(image.width), height = CGFloat(image.height)
             let area = CGRect(x: cell.minX * width, y: cell.minY * height, width: cell.width * width, height: cell.height * height)
-            let inner = GuideInk.trimmed(pixels, width: image.width, area: area.insetBy(dx: area.width * 0.06, dy: area.height * 0.06).integral)
+            // 按短边算：表格的格子又宽又扁，字贴着左边，按宽度的比例收会把「-」「1」切掉。
+            let inset = min(area.width, area.height) * 0.06
+            let inner = GuideInk.trimmed(pixels, width: image.width, area: area.insetBy(dx: inset, dy: inset).integral)
             guard let ink = GuideInk.bounds(pixels, width: image.width, area: inner) else { return GuideRegion.Grid.empty }
             return alone(image, inner: inner, ink: ink, languages: languages).map(clean) ?? GuideRegion.Grid.unreadable
         }

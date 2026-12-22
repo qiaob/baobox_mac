@@ -206,6 +206,8 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertEqual(find("删除", nth: 9, in: two), .none)
         XCTAssertEqual(find("删除", role: "link", in: two), .one(2))
         XCTAssertEqual(find("下一步", in: [element("AXGroup", "下一步"), element("AXButton", "下一步")]), .one(1))
+        let row = [element("AXStaticText", "李四", 100, 50), element("AXStaticText", "张三", 0, 50), element("AXStaticText", "别的行", 0, 90)]
+        XCTAssertEqual(GuideFinder.rowText(of: two[1], in: row), "张三 | 李四")
         // 打开的菜单里的选项优先；下拉框自己不算选项。
         XCTAssertEqual(find("上海", .option, in: [element("AXPopUpButton", "上海"), element("AXStaticText", "上海"), element("AXMenuItem", "上海", 0, 0, .openMenu)]), .one(2))
         // 没名字的输入框按旁边的字认：先右边，再下面；有自己名字的不抢。
