@@ -12,6 +12,8 @@ struct ClickArguments: Equatable {
     let target: Target
     let right: Bool
     let double: Bool
+    /// 按住这么多秒再松开；nil = 普通点击。
+    let hold: Double?
     /// 做完只读这一块。
     let region: GuideRegion?
 
@@ -27,7 +29,56 @@ struct ClickArguments: Equatable {
         right = GuideArguments.text(raw["button"])?.lowercased() == "right"
         double = raw["double"] as? Bool ?? false
         region = try GuideRegion.parse(raw)
+        hold = GuideArguments.number(raw["hold"])
+        if let hold {
+            guard (0.2...10).contains(hold) else { throw GuideArgumentError(message: "hold must be 0.2 to 10 seconds") }
+            guard !right, !double else { throw GuideArgumentError(message: "hold only works with a single left click") }
+        }
         guard !(right && double) else { throw GuideArgumentError(message: "double only works with the left button") }
+    }
+}
+
+/// 按住拖到另一处再松开，只在同一扇窗里。
+struct DragArguments: Equatable {
+    enum End: Equatable {
+        case element(GuideElementID)
+        /// 相对窗口左上角，单位点。
+        case spot(CGPoint)
+    }
+
+    let from: ClickArguments.Target
+    let to: End
+    let seconds: Double
+    let region: GuideRegion?
+
+    init(_ raw: [String: Any]) throws {
+        from = try ClickArguments(raw.filter { ["element", "window", "x", "y"].contains($0.key) }).target
+        if raw["to_element"] != nil {
+            guard let id = GuideArguments.text(raw["to_element"]).flatMap(GuideElementID.init) else {
+                throw GuideArgumentError(message: "to_element must be an id from look, like s3e12")
+            }
+            to = .element(id)
+        } else if let x = GuideArguments.number(raw["to_x"]), let y = GuideArguments.number(raw["to_y"]) {
+            to = .spot(CGPoint(x: x, y: y))
+        } else {
+            throw GuideArgumentError(message: "say where to: to_element, or to_x and to_y (points from the window's top-left corner)")
+        }
+        seconds = GuideArguments.number(raw["seconds"]) ?? 0.5
+        guard (0.2...5).contains(seconds) else { throw GuideArgumentError(message: "seconds must be 0.2 to 5") }
+        region = try GuideRegion.parse(raw)
+    }
+}
+
+/// 滑块的把手在哪：元素的矩形是整条轨道，拖它的正中多半拖不到把手。竖的最大值在上面。
+enum GuideSlider {
+    static func knob(in frame: CGRect, value: Double, min low: Double, max high: Double) -> CGPoint? {
+        guard high > low, value.isFinite, low.isFinite, high.isFinite, frame.width > 0, frame.height > 0 else { return nil }
+        let part = Swift.min(Swift.max((value - low) / (high - low), 0), 1)
+        // 把手大约和轨道的短边一样大，两头各缩进半个。
+        if frame.width >= frame.height {
+            return CGPoint(x: frame.minX + frame.height / 2 + (frame.width - frame.height) * part, y: frame.midY)
+        }
+        return CGPoint(x: frame.midX, y: frame.maxY - frame.width / 2 - (frame.height - frame.width) * part)
     }
 }
 

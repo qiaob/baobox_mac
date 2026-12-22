@@ -95,7 +95,7 @@ final class AIGuideService: ObservableObject {
             } catch {
                 return .error("invalid arguments")
             }
-        case "click", "type", "press", "scroll", "open_app", "run_steps": return await act(name, arguments, client: client)
+        case "click", "type", "press", "scroll", "open_app", "run_steps", "drag": return await act(name, arguments, client: client)
         case "clear":
             GuideOverlay.shared.clear()
             return .text("cleared")

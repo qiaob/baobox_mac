@@ -218,4 +218,42 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertEqual(find("地址", .field, in: form), .none)
         XCTAssertEqual(find("同意", .toggle, in: [element("AXStaticText", "同意", 90, 0), element("AXCheckBox", nil, 0, 0)]), .one(1))
     }
+
+    func testReturnInWebForms() {
+        func button(_ names: [String], password: Bool = false) -> String? { GuideActionPolicy.submitButton(among: names, hasPassword: password) }
+        XCTAssertEqual(button(["取消", "提交订单"]), "提交订单")
+        XCTAssertEqual(button(["Cancel", "Send message"]), "Send message")
+        for names in [["Sign in"], ["Search"], ["Delete", "移到废纸篓"], ["Sender"], []] { XCTAssertNil(button(names), "\(names)") }
+        // 登录框不问，带卡号密码的付款照样问。
+        XCTAssertNil(button(["Submit"], password: true))
+        XCTAssertEqual(button(["Submit"]), "Submit")
+        XCTAssertEqual(button(["Submit", "Pay now"], password: true), "Pay now")
+        for name in ["Search issues", "搜索商品", "Filter"] { XCTAssertTrue(GuideActionPolicy.isSearch(name), name) }
+        XCTAssertFalse(GuideActionPolicy.isSearch("姓名"))
+    }
+
+    func testHoldAndDragArguments() throws {
+        XCTAssertEqual(try ClickArguments(["element": "s1e2", "hold": 1.5]).hold, 1.5)
+        XCTAssertNil(try ClickArguments(["element": "s1e2"]).hold)
+        for bad in [["hold": 0], ["hold": 11], ["hold": 1, "double": true], ["hold": 1, "button": "right"]] as [[String: Any]] {
+            XCTAssertThrowsError(try ClickArguments(bad.merging(["element": "s1e2"]) { a, _ in a }))
+        }
+        let drag = try DragArguments(["element": "s1e2", "to_x": 10, "to_y": 20])
+        XCTAssertEqual(drag.from, .element(GuideElementID(snapshot: 1, index: 2)))
+        XCTAssertEqual(drag.to, .spot(CGPoint(x: 10, y: 20)))
+        XCTAssertEqual(drag.seconds, 0.5)
+        XCTAssertEqual(try DragArguments(["window": 7, "x": 1, "y": 2, "to_element": "s1e3"]).to, .element(GuideElementID(snapshot: 1, index: 3)))
+        for bad in [["element": "s1e2"], ["element": "s1e2", "to_x": 1], ["to_x": 1, "to_y": 1], ["element": "s1e2", "to_element": "x"],
+                    ["element": "s1e2", "to_x": 1, "to_y": 1, "seconds": 9]] as [[String: Any]] {
+            XCTAssertThrowsError(try DragArguments(bad), "\(bad)")
+        }
+    }
+
+    func testSliderKnob() {
+        let wide = CGRect(x: 100, y: 50, width: 220, height: 20), tall = CGRect(x: 0, y: 0, width: 20, height: 220)
+        XCTAssertEqual(GuideSlider.knob(in: wide, value: 0, min: 0, max: 100), CGPoint(x: 110, y: 60))
+        XCTAssertEqual(GuideSlider.knob(in: wide, value: 100, min: 0, max: 100), CGPoint(x: 310, y: 60))
+        XCTAssertEqual(GuideSlider.knob(in: tall, value: 100, min: 0, max: 100), CGPoint(x: 10, y: 10))
+        XCTAssertNil(GuideSlider.knob(in: wide, value: 1, min: 5, max: 5))
+    }
 }

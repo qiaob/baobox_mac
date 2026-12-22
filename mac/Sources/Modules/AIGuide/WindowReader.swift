@@ -460,13 +460,62 @@ enum WindowReader {
 
     /// 光标在网页里面（不是地址栏这类 App 自己的输入框）。
     static func focusIsInWeb(pid: pid_t) -> Bool {
-        var node = element(copy(application(pid), kAXFocusedUIElementAttribute))
+        element(copy(application(pid), kAXFocusedUIElementAttribute)).map(isInWeb) ?? false
+    }
+
+    private static func isInWeb(_ handle: AXUIElement) -> Bool {
+        var node: AXUIElement? = handle
         for _ in 0..<60 {
             guard let current = node else { return false }
             if string(copy(current, kAXRoleAttribute)) == "AXWebArea" { return true }
             node = element(copy(current, kAXParentAttribute))
         }
         return false
+    }
+
+    /// 在这里按回车会触发的、撤不回来的按钮叫什么（发送、付款、提交……）；nil = 没有。只看网页里的。
+    /// `field` 不给就看光标所在。网页不说哪些东西是一个表单：从输入框往外一层层找，最近的那层里有就算。
+    static func submitButton(pid: pid_t, field: AXUIElement?, isSpace: Bool = false) -> String? {
+        guard let start = field ?? element(copy(application(pid), kAXFocusedUIElementAttribute)), let node = Node(start), isInWeb(start) else { return nil }
+        // 光标就在按钮上：回车、空格都是按它。
+        if ["AXButton", "AXLink"].contains(node.role) { return node.name.flatMap { GuideActionPolicy.isRisky($0) ? $0 : nil } }
+        guard !isSpace, TextInsertionPolicy.textRoles.contains(node.role) || ["AXCheckBox", "AXRadioButton"].contains(node.role) || isEditable(start) else { return nil }
+        let subrole = string(copy(start, kAXSubroleAttribute))
+        if subrole == (kAXSearchFieldSubrole as String) || GuideActionPolicy.isSearch(node.name ?? "") { return nil }
+        let secure = kAXSecureTextFieldSubrole as String
+        var hasPassword = subrole == secure, names: [String] = [], seen = 0
+        let deadline = Date().addingTimeInterval(0.8)
+        var inner = start
+        while let outer = element(copy(inner, kAXParentAttribute)) {
+            var queue = elements(copy(outer, kAXChildrenAttribute)).filter { !CFEqual($0, inner) }
+            var next = 0
+            while next < queue.count, seen < 500, Date() < deadline {
+                let handle = queue[next]
+                next += 1
+                seen += 1
+                switch string(copy(handle, kAXRoleAttribute)) {
+                // 还是灰的也算：很多要打了字才亮。
+                case "AXButton": Node(handle)?.name.map { names.append($0) }
+                case "AXTextField": if string(copy(handle, kAXSubroleAttribute)) == secure { hasPassword = true }
+                case "AXStaticText", "AXImage": break
+                default: queue += elements(copy(handle, kAXChildrenAttribute))
+                }
+            }
+            if let found = GuideActionPolicy.submitButton(among: names, hasPassword: hasPassword) { return found }
+            if seen >= 500 || Date() >= deadline || string(copy(outer, kAXRoleAttribute)) == "AXWebArea" { return nil }
+            inner = outer
+        }
+        return nil
+    }
+
+    /// 滑块把手的中心；不是滑块、说不清就是 nil。
+    static func knob(of handle: AXUIElement) -> CGPoint? {
+        guard string(copy(handle, kAXRoleAttribute)) == "AXSlider", let frame = frame(of: handle) else { return nil }
+        if let knob = elements(copy(handle, kAXChildrenAttribute)).first(where: { string(copy($0, kAXRoleAttribute)) == "AXValueIndicator" }),
+           let place = self.frame(of: knob), place.width > 0, place.height > 0, frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: place.midX, y: place.midY)) { return CGPoint(x: place.midX, y: place.midY) }
+        func number(_ attribute: String) -> Double? { (copy(handle, attribute) as? NSNumber)?.doubleValue }
+        guard let value = number(kAXValueAttribute), let low = number(kAXMinValueAttribute), let high = number(kAXMaxValueAttribute) else { return nil }
+        return GuideSlider.knob(in: frame, value: value, min: low, max: high)
     }
 
     /// 最前面那扇窗里的网页；没有网页为 nil。取最大的一块：浏览器的地址栏联想框也可能是用网页画的。

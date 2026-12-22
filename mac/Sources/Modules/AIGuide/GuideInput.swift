@@ -74,6 +74,14 @@ enum GuideInput {
         }
     }
 
+    /// 按下、拖动、松开各发一个：按住和拖动要在中间能停。
+    static func mouse(_ type: CGEventType, at point: CGPoint) {
+        let event = CGEvent(mouseEventSource: CGEventSource(stateID: .combinedSessionState), mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        event?.flags = []
+        if type != .mouseMoved { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
+        event?.post(tap: .cghidEventTap)
+    }
+
     /// 滚轮发给鼠标底下的窗口：先把鼠标挪过去，滚完放回原处。
     static func scroll(at point: CGPoint, dx: Int, dy: Int) {
         let back = CGEvent(source: nil)?.location

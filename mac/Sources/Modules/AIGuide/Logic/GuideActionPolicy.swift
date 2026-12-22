@@ -62,15 +62,36 @@ enum GuideActionPolicy {
         return key.name == "return" && sendsOnReturn.contains(bundleID.lowercased()) ? .confirm : .allowed
     }
 
+    /// 网页表单里按回车等于点提交：旁边这些按钮里有没有撤不回来的，有就返回它的名字。删除类不算，回车不会触发它们。
+    /// 登录框（旁边有密码框）里光叫「提交」的不问；「付款」照样问。
+    static func submitButton(among names: [String], hasPassword: Bool) -> String? {
+        names.first { name in
+            guard isRisky(name, words: submitWords, chinese: submitChinese) else { return false }
+            return !(hasPassword && loginNames.contains(name.lowercased().trimmingCharacters(in: .whitespaces)))
+        }
+    }
+
+    private static let loginNames: Set<String> = ["submit", "提交"]
+    private static let submitWords: Set<String> = ["send", "pay", "buy", "purchase", "checkout", "post", "publish", "submit"]
+    private static let submitChinese = ["发送", "付款", "支付", "购买", "下单", "转账", "发布", "提交", "傳送", "購買", "轉帳", "發佈"]
+
+    /// 搜索、筛选框：回车只是查一下。
+    static func isSearch(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return ["search", "filter", "搜索", "搜尋", "查找", "筛选", "篩選"].contains(where: lower.contains)
+    }
+
     // MARK: - 撤不回来的动作：删除、发送、付款、发布、提交
 
     private static let riskyWords: Set<String> = ["delete", "erase", "trash", "send", "pay", "buy", "purchase", "checkout", "post", "publish", "submit"]
     private static let riskyChinese = ["删除", "抹掉", "清空", "清倒", "废纸篓", "发送", "付款", "支付", "购买", "下单", "转账", "发布", "提交",
                                        "刪除", "垃圾桶", "傳送", "購買", "轉帳", "發佈"]
 
-    static func isRisky(_ name: String) -> Bool {
+    static func isRisky(_ name: String) -> Bool { isRisky(name, words: riskyWords, chinese: riskyChinese) }
+
+    private static func isRisky(_ name: String, words: Set<String>, chinese: [String]) -> Bool {
         let lower = name.lowercased()
         // 英文按整词比：Sender 不算。
-        return lower.split { !$0.isLetter }.contains { riskyWords.contains(String($0)) } || riskyChinese.contains(where: lower.contains)
+        return lower.split { !$0.isLetter }.contains { words.contains(String($0)) } || chinese.contains(where: lower.contains)
     }
 }
