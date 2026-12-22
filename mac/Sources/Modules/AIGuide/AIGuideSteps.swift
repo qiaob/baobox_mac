@@ -91,13 +91,14 @@ extension AIGuideService {
             guard found.element.value != nil else { return outcome }
             let now = await element(found.id)?.value
             guard now == nil || now == wanted else { throw GuideArgumentError(message: "clicked, but it is still \(now ?? "")") }
-            return now ?? outcome
+            return outcome + (now.map { ", now \($0)" } ?? "")
         case .choose(let target, let option):
             let popup = try await locate(target, .popup)
             if popup.element.value == option { return "already \"\(option)\"" }
-            _ = try await click(popup.id)
+            let opened = try await click(popup.id)
             let item = try await locate(GuideStep.Target(which: .name(option)), .option)
-            return try await click(item.id) + (await value(of: popup.id))
+            let chosen = try await click(item.id) + (await value(of: popup.id))
+            return opened.contains(Self.allowedNote) && !chosen.contains(Self.allowedNote) ? chosen + Self.allowedNote : chosen
         case .press(let keys):
             var raw: [String: Any] = ["app": bundleID, "keys": keys]
             raw["window"] = window

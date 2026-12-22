@@ -273,6 +273,12 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertEqual(GuideGrip.point(in: row, texts: [], images: [icon]), CGPoint(x: 128, y: 50))
         // 横着滚过去了，名字不在外面：抓露着的那段。
         XCTAssertEqual(GuideGrip.point(in: CGRect(x: 300, y: 40, width: 400, height: 20), texts: [name, date], images: [icon]), CGPoint(x: 512, y: 50))
+        // 列表最下面的一行只露出一截：抓在露着的那截上。
+        XCTAssertEqual(GuideGrip.point(in: CGRect(x: 100, y: 40, width: 760, height: 9), texts: [name], images: [icon]), CGPoint(x: 152, y: 45))
+        // 名字的开头滚出去了：图标还在就抓图标，不然抓名字露着的那段。
+        let cut = CGRect(x: 180, y: 40, width: 100, height: 20)
+        XCTAssertEqual(GuideGrip.point(in: cut, texts: [name], images: [CGRect(x: 250, y: 42, width: 16, height: 16)]), CGPoint(x: 258, y: 50))
+        XCTAssertEqual(GuideGrip.point(in: cut, texts: [name], images: []), CGPoint(x: 192, y: 50))
         XCTAssertNil(GuideGrip.point(in: row, texts: [], images: []))
         XCTAssertNil(GuideGrip.point(in: row, texts: [CGRect(x: 0, y: 0, width: 50, height: 18)], images: []))
     }

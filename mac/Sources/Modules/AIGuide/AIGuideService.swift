@@ -175,6 +175,7 @@ final class AIGuideService: ObservableObject {
         actionGrants.removeAll(client: client)
         stoppedClients[client] = nil
         readWindows[client] = nil
+        snapshots.removeAll { $0.client == client }
         if actingClient == client { actionGeneration += 1 }
         GuideSession.shared.end(client: client)
         saveGrants()

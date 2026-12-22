@@ -184,8 +184,12 @@ extension AIGuideService {
             target = .area(CGRect(x: spot.x - 1, y: spot.y - 1, width: 2, height: 2))
             targetItem = nil
         }
+        /// 两头都没被别的窗口盖着。
+        let isClear: (CGPoint, CGPoint) -> Bool = { from, to in
+            (item.map { GuideInput.hits(from, $0.handle) } ?? GuideInput.hits(from, pid: pid, windowID: windowID)) && GuideInput.hits(to, pid: pid, windowID: windowID)
+        }
         /// 两头此刻在哪。
-        func ends() async throws -> (from: CGPoint, to: CGPoint) {
+        func ends(raised: Bool = false) async throws -> (from: CGPoint, to: CGPoint) {
             let rect = try await approach(subject, client, generation)
             let held = await Self.touching(pid) { item.flatMap { WindowReader.knob(of: $0.handle) ?? WindowReader.grip(of: $0, in: rect) } }
             if let targetItem {
@@ -194,8 +198,19 @@ extension AIGuideService {
                     throw Self.stop("target_changed: the place to drop on is gone or is something else now. Look again.")
                 }
             }
-            let end = try self.rect(await GuideOverlay.look(target, pid: pid, windowID: windowID), subject)
-            return (held ?? rect.center, end.center)
+            let from = held ?? rect.center, sight = await GuideOverlay.look(target, pid: pid, windowID: windowID)
+            // `approach` 只看了起点那个东西的正中间：抓的地方、放的地方被盖着，就把窗口提到前面再算一遍。
+            var isCovered = false
+            switch sight {
+            case .visible(let end): isCovered = !(await Self.touching(pid) { isClear(from, end.center) })
+            case .covered: isCovered = true
+            default: break
+            }
+            if isCovered, !raised, item?.element.place != .openMenu {
+                try await bringForward(subject, client, generation)
+                return try await ends(raised: true)
+            }
+            return (from, try self.rect(sight, subject).center)
         }
         var (from, to) = try await ends()
         let names = await Self.touching(pid) { [from, to] in [item?.element.name ?? WindowReader.name(at: from, pid: pid).name, WindowReader.name(at: to, pid: pid).name] }
@@ -206,18 +221,15 @@ extension AIGuideService {
             (from, to) = try await ends()
         }
         let watch = try await watch(arguments.region, subject, client, generation)
-        let row = item?.element.role == "AXRow" ? item?.handle : nil
-        func place() async -> CGRect? { await Self.touching(pid) { row.flatMap(WindowReader.frame) } }
-        let before = await place()
+        let row = item.flatMap { WindowReader.hasGrip($0) ? $0.handle : nil }
+        let before = await Self.touching(pid) { row.flatMap(WindowReader.frame) }
         let start = from, end = to
         Self.pageLog.notice("drag \(Int(start.x)),\(Int(start.y)) to \(Int(end.x)),\(Int(end.y))")
         try ready(subject, client, generation)
-        try await hold(at: start, to: end, seconds: arguments.seconds, subject, client, generation) {
-            (item.map { GuideInput.hits(start, $0.handle) } ?? GuideInput.hits(start, pid: pid, windowID: windowID)) && GuideInput.hits(end, pid: pid, windowID: windowID)
-        }
+        try await hold(at: start, to: end, seconds: arguments.seconds, subject, client, generation) { isClear(start, end) }
         // 拖走的那一行还在原处：App 可能还没更新完（访达挪文件要一会儿），读早了会说它还在。
-        for _ in 0..<10 where before != nil {
-            guard await place() == before else { break }
+        let deadline = Date().addingTimeInterval(1)
+        while let row, let before, Date() < deadline, await Self.touching(pid, { WindowReader.isStill(row, at: before) }) {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return await finish("dragged", label, subject, client, generation, watch: watch)
@@ -258,7 +270,12 @@ extension AIGuideService {
                 while Date().timeIntervalSince(began) < seconds { try await pause(0.05) }
             }
         } catch {
-            if end != nil { GuideInput.mouse(.leftMouseDragged, at: start) }
+            if let end {
+                // 还没拖就停下，原地松手等于点了一下：点在已经选中的文件名上，访达会进入改名。先挪开一点再回来，算一次取消的拖动。
+                GuideInput.mouse(.leftMouseDragged, at: CGPoint(x: start.x + (end.x < start.x ? -8 : 8), y: start.y + (end.y < start.y ? -8 : 8)))
+                usleep(20_000)
+                GuideInput.mouse(.leftMouseDragged, at: start)
+            }
             GuideInput.mouse(.leftMouseUp, at: start)
             approvals = [:]
             throw Self.stop("Let go early, back where it started. Look before you try again. \(Self.message(of: error))")
@@ -879,11 +896,13 @@ extension AIGuideService {
     }
 
     /// 记一笔，等界面变完，带上新的清单。
+    static let allowedNote = " (the user allowed it)"
+
     private func finish(_ outcome: String, _ label: String, _ subject: Subject, _ client: String, _ generation: Int,
                         opensMenu: Bool = false, leaving: LeavingPage? = nil, watch: RegionWatch? = nil) async -> MCPToolResult {
         record(label, subject, client)
         // 弹窗 AI 看不到：说一声用户同意过，免得它再问一遍、或以为没问。
-        let outcome = usedApproval ? outcome + " (the user allowed it)" : outcome
+        let outcome = usedApproval ? outcome + Self.allowedNote : outcome
         // 许可只管眼前这一下：用掉了、或做了别的动作，都作废。
         if usedApproval || !opensMenu { approvals = [:] }
         usedApproval = false

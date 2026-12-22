@@ -526,21 +526,47 @@ enum WindowReader {
         return GuideSlider.knob(in: frame, value: value, min: low, max: high)
     }
 
-    /// 列表的一行能抓住的地方（`GuideGrip`）；不是一行、是网页里的，为 nil：网页里整行都拖得动。
+    /// 要从字上抓的：列表的一行，和带过滤词找到的、行里的那段字。网页里的不算：整行都拖得动。
+    static func hasGrip(_ item: Item) -> Bool { !item.inWeb && ["AXRow", "AXStaticText", "AXTextField"].contains(item.element.role) }
+
+    /// 能抓住的地方（`GuideGrip`）；不用挑、挑不出来为 nil。
     static func grip(of item: Item, in visible: CGRect) -> CGPoint? {
-        guard item.element.role == "AXRow", !item.inWeb else { return nil }
+        guard hasGrip(item) else { return nil }
         var stack = [item.handle], texts: [CGRect] = [], images: [CGRect] = [], seen = 0
         while let handle = stack.popLast(), seen < 80 {
             seen += 1
             switch string(copy(handle, kAXRoleAttribute)) {
-            case "AXStaticText", "AXTextField": frame(of: handle).map { texts.append($0) }
-            case "AXImage": frame(of: handle).map { images.append($0) }
+            case "AXStaticText", "AXTextField": textStart(of: handle, in: visible).map { texts.append($0) }
+            case "AXImage": if !canPress(handle) { frame(of: handle).map { images.append($0) } }
             // 按钮、链接上的字不能抓：按下去是按它。
             case let role? where controlRoles.contains(role): break
             default: stack += elements(copy(handle, kAXChildrenAttribute)).reversed()
             }
         }
         return GuideGrip.point(in: visible, texts: texts, images: images)
+    }
+
+    /// 第一个字在哪：居中、靠右的字，框的开头是空白。没有字为 nil；问不到、或它滚出去了，用整个框（SwiftUI 的框本来就贴着字）。
+    private static func textStart(of handle: AXUIElement, in visible: CGRect) -> CGRect? {
+        guard let frame = frame(of: handle),
+              [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { string(copy(handle, $0)) != nil }) else { return nil }
+        var first = CFRange(location: 0, length: 1), ref: CFTypeRef?, bounds = CGRect.zero
+        guard let range = AXValueCreate(.cfRange, &first),
+              AXUIElementCopyParameterizedAttributeValue(handle, kAXBoundsForRangeParameterizedAttribute as CFString, range, &ref) == .success,
+              let ref, CFGetTypeID(ref) == AXValueGetTypeID(), AXValueGetValue(ref as! AXValue, .cgRect, &bounds),
+              bounds.width > 0, bounds.height > 0, bounds.intersects(frame), bounds.intersects(visible) else { return frame }
+        return bounds
+    }
+
+    /// 还在原处。App 一时没回话也算：没回话不等于走了。
+    static func isStill(_ handle: AXUIElement, at place: CGRect) -> Bool {
+        AXUIElementSetMessagingTimeout(handle, 0.5)
+        var ref: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(handle, kAXPositionAttribute as CFString, &ref) {
+        case .success: return frame(of: handle) == place
+        case .cannotComplete: return true
+        default: return false
+        }
     }
 
     /// 最前面那扇窗里的网页；没有网页为 nil。取最大的一块：浏览器的地址栏联想框也可能是用网页画的。

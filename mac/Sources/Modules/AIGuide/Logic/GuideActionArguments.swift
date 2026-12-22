@@ -84,11 +84,14 @@ enum GuideSlider {
 
 /// 列表的一行从哪里抓：正中间多半是空白，在那里按住再拖，访达当成框选（2026-12-22 实测）。放下不用挑地方，行的正中间就行。
 enum GuideGrip {
-    /// 第一段露着的字，没有字就第一个图标；都没有为 nil。
+    /// 第一段字，没有就第一个图标，再没有就开头滚出去了的字；都没有为 nil。只露出一截的，抓露着的那截。
     /// 文字的框可能比字宽得多，所以靠着开头抓。
     static func point(in visible: CGRect, texts: [CGRect], images: [CGRect]) -> CGPoint? {
-        let points = texts.map { CGPoint(x: $0.minX + min($0.width / 2, 12), y: $0.midY) } + images.map { CGPoint(x: $0.midX, y: $0.midY) }
-        return points.first(where: visible.contains)
+        func shown(_ frames: [CGRect]) -> CGRect? { frames.map { $0.intersection(visible) }.first { $0.width > 0 && $0.height > 0 } }
+        func start(_ part: CGRect) -> CGPoint { CGPoint(x: part.minX + min(part.width / 2, 12), y: part.midY) }
+        return shown(texts.filter { $0.minX >= visible.minX }).map(start)
+            ?? shown(images).map { CGPoint(x: $0.midX, y: $0.midY) }
+            ?? shown(texts).map(start)
     }
 }
 
