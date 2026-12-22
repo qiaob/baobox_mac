@@ -283,6 +283,58 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertNil(GuideGrip.point(in: row, texts: [CGRect(x: 0, y: 0, width: 50, height: 18)], images: []))
     }
 
+    func testWhatIsSelected() throws {
+        func key(_ text: String) throws -> GuideKey { try GuideKey(parsing: text) }
+        XCTAssertTrue(try key("cmd+delete").actsOnSelection)
+        XCTAssertTrue(try key("opt+cmd+delete").actsOnSelection)
+        // 访达的 ⇧⌘⌫ 是清倒废纸篓：照样每次问，但写上选中的是谁，用户会以为只删那一个。
+        for other in ["shift+cmd+delete", "opt+shift+cmd+delete", "ctrl+cmd+delete"] {
+            XCTAssertFalse(try key(other).actsOnSelection, other)
+            XCTAssertEqual(GuideActionPolicy.press(try key(other), inPassword: false, bundleID: "com.apple.finder"), .confirm, other)
+        }
+        XCTAssertFalse(try key("delete").actsOnSelection)
+        XCTAssertFalse(try key("cmd+d").actsOnSelection)
+
+        func chosen(_ names: [String?], count: Int? = nil, at places: [String] = ["0,0"]) -> GuideSelection {
+            GuideSelection(kind: .all, names: names, count: count ?? names.count, places: places)
+        }
+        let one = chosen(["资料01.txt"])
+        XCTAssertNil(one.refusal([try key("cmd+delete")]))
+        // 夹在一串键里：弹窗里写的不是真正会删的那个。
+        XCTAssertTrue(try XCTUnwrap(one.refusal([key("down"), key("cmd+delete")])).contains("on its own"))
+        // 什么都没选：不用问用户。⌥⌘⌫ 在表格软件里是删行，不拦。
+        XCTAssertTrue(try XCTUnwrap(chosen([]).refusal([key("cmd+delete")])).contains("Nothing is selected"))
+        XCTAssertNil(chosen([]).refusal([try key("opt+cmd+delete")]))
+
+        XCTAssertEqual(chosen(["a", "b", "c"], count: 4).shown, ["a", "b", "c"])
+        // 有一个读不出名字：一个都不写，不然像是只有写出来的那两个。
+        XCTAssertEqual(chosen(["a", nil, "c"]).shown, [])
+
+        // 许可认的是哪几项：名字不同、名字一样的另一个文件、多选了一项，都得重新问。
+        for other in [chosen(["资料02.txt"]), chosen(["资料01.txt"], at: ["0,20"]), chosen(["资料01.txt"], count: 2), chosen([nil])] {
+            XCTAssertNotEqual(one, other)
+            XCTAssertNotEqual(one.key, other.key)
+        }
+        XCTAssertNotEqual(chosen(["a b"]).key, chosen(["a", "b"], count: 1).key)
+
+        // 菜单里只有这几项管的是选中的东西。清倒废纸篓、删除信箱后面写上「选中的是「资料01.txt」」，用户会以为只删这一个。
+        for name in ["移到废纸篓", "删除", "删除…", "立即删除…", "Move to Trash", "Delete", "Delete Immediately…"] {
+            XCTAssertTrue(GuideActionPolicy.actsOnSelection(menuItem: name), name)
+            XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXMenuItem"), .confirm, name)
+        }
+        for name in ["清倒废纸篓…", "删除信箱…", "抹掉已删除邮件", "Empty Trash…", "Delete Mailbox…", "Erase Deleted Items", "发送", "复制", ""] {
+            XCTAssertFalse(GuideActionPolicy.actsOnSelection(menuItem: name), name)
+        }
+        for role in ["AXMenuButton", "AXPopUpButton"] { XCTAssertTrue(GuideActionPolicy.opensMenu(role: role), role) }
+        XCTAssertFalse(GuideActionPolicy.opensMenu(role: "AXButton"))
+
+        // 太长的从中间省略：区别在末尾的两个文件不能看着一样。
+        let long = String(repeating: "很长的名字", count: 12)
+        XCTAssertEqual(GuideSelection.short(long + "1.pdf").count, 50)
+        XCTAssertNotEqual(GuideSelection.short(long + "1.pdf"), GuideSelection.short(long + "2.pdf"))
+        XCTAssertEqual(GuideSelection.short("资料01.txt"), "资料01.txt")
+    }
+
     func testRowMerge() {
         func part(_ role: String, _ name: String?, _ value: String? = nil) -> GuideElement { GuideElement(role: role, name: name, value: value, frameCG: .zero) }
         func merge(_ parts: [GuideElement], selected: Bool = false) -> [String?]? { GuideRow.merge(parts, selected: selected).map { [$0.name, $0.value] } }

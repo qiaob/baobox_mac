@@ -67,6 +67,15 @@ enum GuideActionPolicy {
         return key.name == "return" && sendsOnReturn.contains(bundleID.lowercased()) ? .confirm : .allowed
     }
 
+    /// 菜单里的这几项管的是选中的东西，弹窗里可以写上选中的是谁。「清倒废纸篓」「删除信箱…」管的是别的，不能跟着写。
+    static func actsOnSelection(menuItem name: String) -> Bool {
+        ["delete", "delete immediately", "move to trash", "move to bin", "删除", "立即删除", "移到废纸篓", "刪除", "立即刪除", "丟到垃圾桶", "移到垃圾桶"]
+            .contains(name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ….")))
+    }
+
+    /// 点了会弹出菜单的按钮。
+    static func opensMenu(role: String) -> Bool { role == "AXMenuButton" || role == "AXPopUpButton" }
+
     /// 网页表单里按回车等于点提交：旁边这些按钮里有没有撤不回来的，有就返回它的名字。删除类不算，回车不会触发它们。
     /// 登录框（旁边有密码框）里光叫「提交」的不问；「付款」照样问。
     static func submitButton(among names: [String], hasPassword: Bool) -> String? {

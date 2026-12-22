@@ -82,6 +82,13 @@ final class GuideSession {
         return true
     }
 
+    /// 用户在这之后点过鼠标、按过键。直接问系统：监听在状态条收起后就停了，弹窗可以等更久。
+    static func userPressed(since date: Date) -> Bool {
+        // 我们自己刚点的那一下，系统记的时间会晚一点点。
+        let span = Date().timeIntervalSince(date) - 0.3
+        return [CGEventType.leftMouseDown, .rightMouseDown, .keyDown].contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < span }
+    }
+
     private func startMonitors() {
         // 监听开始之前的那一下也算：取各类输入里最近的一次。
         let idle = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]

@@ -29,7 +29,7 @@ click, long-press, drag, type, press keys, scroll and open apps for you.
 
 - It can do several steps in one go, such as filling in a form, and stops at the first one that does not work
 - The first time for each app you are asked: **Don't Allow / Allow for 1 Hour / Always Allow**; you can remove it in settings
-- Anything hard to undo (delete, send, pay, publish) is asked every time. This goes by the button's name, so it can miss some. Pressing Return in a web form that submits is asked too, but not for searching or signing in
+- Anything hard to undo (delete, send, pay, publish) is asked every time. This goes by the button's name, so it can miss some. Pressing Return in a web form that submits is asked too, but not for searching or signing in. When something is deleted from a list, as in Finder, the prompt says which files are selected
 - When a page wants proof that you are human (slider puzzle, press and hold), it points at it and you do it
 - It circles the target before each action, and a bar at the top of that screen shows that it is working
 - **esc** or **Stop** ends it at once; it has to ask you again afterwards
