@@ -51,6 +51,9 @@ final class AIGuideService: ObservableObject {
     private var snapshots: [Snapshot] = []
     /// 每个客户端各留这么多；`run_steps` 中间读的另算，不挤掉 AI 手里的编号。
     private static let maxSnapshots = 8, maxScratch = 4
+    /// 每个客户端读过哪些窗口。编号只留最近几次的，「读过没有」不跟着忘：
+    /// 去别的 App 做几步再回来按键，曾经被说成没读过这扇窗（2026-12-22 实测）。
+    private var readWindows: [String: Set<Int>] = [:]
     /// 从随机数起：Baobox 重启后，AI 手里的旧编号不会碰巧指到新元素上。
     private var nextSnapshot = Int.random(in: 1...899)
 
@@ -76,6 +79,7 @@ final class AIGuideService: ObservableObject {
         grants.dropTemporary(all: true)
         dropActions()
         snapshots = []
+        readWindows = [:]
     }
 
     /// 功能还开着、这个客户端没被断开。等了一阵的请求在交出内容之前都要再问一次。
@@ -170,6 +174,7 @@ final class AIGuideService: ObservableObject {
         grants.removeAll(client: client)
         actionGrants.removeAll(client: client)
         stoppedClients[client] = nil
+        readWindows[client] = nil
         if actingClient == client { actionGeneration += 1 }
         GuideSession.shared.end(client: client)
         saveGrants()
@@ -319,6 +324,7 @@ final class AIGuideService: ObservableObject {
             snapshots.removeAll { $0.id == id }
             return Self.inactive
         }
+        if !scratch, !isDock { readWindows[client, default: []].insert(scan.window.id) }
         var body = GuideText.list(text)
         if let picture {
             body += "\nText recognized in the picture of the window (not clickable by id):\n" + (picture.isEmpty ? "none" : picture.joined(separator: "\n"))
@@ -445,7 +451,7 @@ final class AIGuideService: ObservableObject {
 
     /// 这个 AI 读过这扇窗。
     func hasRead(_ window: Int, pid: pid_t, client: String) -> Bool {
-        snapshots.contains { $0.client == client && $0.pid == pid && $0.windowID == window }
+        readWindows[client]?.contains(window) == true || snapshots.contains { $0.client == client && $0.pid == pid && $0.windowID == window }
     }
 
     /// 这个 AI 最近读的那扇窗。

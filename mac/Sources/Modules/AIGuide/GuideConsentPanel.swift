@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 /// 「Claude Code 想看『备忘录』的窗口」（docs/ai-guide/DESIGN.md §4）。
@@ -20,6 +21,16 @@ final class GuideConsentPanel {
         var isAction: Bool {
             if case .look = self { return false }
             return true
+        }
+
+        /// 写日志用，不带 App 名和动作。
+        var kind: String {
+            switch self {
+            case .look: return "look"
+            case .act: return "act"
+            case .resume: return "resume"
+            case .confirm: return "confirm"
+            }
         }
 
         func title(client: String) -> String {
@@ -71,6 +82,7 @@ final class GuideConsentPanel {
     }
 
     private static let lifetime: TimeInterval = 120
+    private static let log = Logger(subsystem: "com.baobox.app", category: "aiguide")
     private var queue: [Request] = []
     private var panel: NSPanel?
 
@@ -132,6 +144,7 @@ final class GuideConsentPanel {
         guard queue.contains(where: { $0 === request }) else { return }
         let wasFront = queue.first === request
         queue.removeAll { $0 === request }
+        Self.log.notice("asked the user (\(request.question.kind, privacy: .public)): \(answer.map { "\($0)" } ?? "no answer", privacy: .public)")
         if let answer { request.onAnswer(answer) }
         resolve(request, answer)
         guard wasFront else { return }

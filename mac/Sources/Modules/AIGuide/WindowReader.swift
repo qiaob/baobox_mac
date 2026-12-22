@@ -270,17 +270,13 @@ enum WindowReader {
             return node.name.map { [$0] } ?? texts
         }
 
-        /// 列表的一行只有几段字（一封邮件的发件人、时间、标题、摘要）：合成一条，点哪都是选中这一行。
-        /// 带过滤词时不合：只剩对得上的那几段，名字就和重新读的对不上了。
+        /// 一行的几段字合成一条（`GuideRow`）。带过滤词时不合：只剩对得上的那几段，名字就和重新读的对不上了。
         private mutating func mergeRow(_ row: Node, _ handle: AXUIElement, from slot: Int, clip: CGRect, inMenu: Bool) {
-            // 第一格可能是能改名的输入框（访达的文件名），文件名在它的内容里。
-            guard slot < items.count, items[slot].element.role == "AXStaticText" || items[slot].element.role == "AXTextField",
-                  items[(slot + 1)...].allSatisfy({ $0.element.role == "AXStaticText" }) else { return }
-            let texts = items[slot...].compactMap { $0.element.role == "AXTextField" ? $0.element.value ?? $0.element.name : $0.element.name }
-            guard let first = texts.first else { return }
+            guard slot < items.count, let merged = GuideRow.merge(items[slot...].map(\.element), selected: row.selected) else { return }
+            let kept = items[slot...].filter { $0.element.role == GuideRow.disclosure }
             items.removeSubrange(slot...)
-            let rest = (row.selected ? ["selected"] : []) + texts.dropFirst()
-            add(row, handle, name: first, value: rest.isEmpty ? nil : rest.joined(separator: " · "), clip: clip, inMenu: inMenu, inWeb: false, at: slot)
+            add(row, handle, name: merged.name, value: merged.value, clip: clip, inMenu: inMenu, inWeb: false, at: slot)
+            items += kept
         }
 
         /// 往下读哪些。长列表只读露出来的行（几千封邮件读不完，也不该都交出去）；窗口里先读工具栏，免得名额被列表用光。
@@ -528,6 +524,23 @@ enum WindowReader {
         func number(_ attribute: String) -> Double? { (copy(handle, attribute) as? NSNumber)?.doubleValue }
         guard let value = number(kAXValueAttribute), let low = number(kAXMinValueAttribute), let high = number(kAXMaxValueAttribute) else { return nil }
         return GuideSlider.knob(in: frame, value: value, min: low, max: high)
+    }
+
+    /// 列表的一行能抓住的地方（`GuideGrip`）；不是一行、是网页里的，为 nil：网页里整行都拖得动。
+    static func grip(of item: Item, in visible: CGRect) -> CGPoint? {
+        guard item.element.role == "AXRow", !item.inWeb else { return nil }
+        var stack = [item.handle], texts: [CGRect] = [], images: [CGRect] = [], seen = 0
+        while let handle = stack.popLast(), seen < 80 {
+            seen += 1
+            switch string(copy(handle, kAXRoleAttribute)) {
+            case "AXStaticText", "AXTextField": frame(of: handle).map { texts.append($0) }
+            case "AXImage": frame(of: handle).map { images.append($0) }
+            // 按钮、链接上的字不能抓：按下去是按它。
+            case let role? where controlRoles.contains(role): break
+            default: stack += elements(copy(handle, kAXChildrenAttribute)).reversed()
+            }
+        }
+        return GuideGrip.point(in: visible, texts: texts, images: images)
     }
 
     /// 最前面那扇窗里的网页；没有网页为 nil。取最大的一块：浏览器的地址栏联想框也可能是用网页画的。

@@ -45,6 +45,24 @@ struct GuideElement: Equatable {
     }
 }
 
+/// 列表的一行只有几段字（一封邮件的发件人、时间、标题、摘要）：合成一条，点哪都是选中这一行。
+enum GuideRow {
+    /// 展开用的小三角自己还要能点：不并进去，另外列。
+    static let disclosure = "AXDisclosureTriangle"
+
+    /// `parts` 是这一行里读到的东西；里面还有别的控件就不合，返回 nil。
+    static func merge(_ parts: [GuideElement], selected: Bool) -> (name: String, value: String?)? {
+        let cells = parts.filter { $0.role != disclosure }
+        // 第一格可能是能改名的输入框（访达的文件名），文件名在它的内容里。
+        guard let first = cells.first, first.role == "AXStaticText" || first.role == "AXTextField",
+              cells.dropFirst().allSatisfy({ $0.role == "AXStaticText" }) else { return nil }
+        let texts = cells.compactMap { $0.role == "AXTextField" ? $0.value ?? $0.name : $0.name }
+        guard let name = texts.first else { return nil }
+        let rest = (selected ? ["selected"] : []) + texts.dropFirst()
+        return (name, rest.isEmpty ? nil : rest.joined(separator: " · "))
+    }
+}
+
 /// 没展开的菜单里的一项：只有路径，没有位置。
 struct GuideMenuPath: Equatable {
     let path: [String]

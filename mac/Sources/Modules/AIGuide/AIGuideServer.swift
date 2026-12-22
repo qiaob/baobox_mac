@@ -195,7 +195,7 @@ private struct AIGuideHandler: MCPToolHandler {
         ],
         [
             "name": "drag",
-            "description": "Press, move and let go within one window: sliders, reordering, moving a file into a folder, drawing. Start: element, or window with x and y. End: to_element, or to_x and to_y. A slider given as element is taken by its knob.",
+            "description": "Press, move and let go within one window: sliders, reordering, moving a file into a folder, drawing. Start: element, or window with x and y. End: to_element, or to_x and to_y. A slider given as element is taken by its knob, a list row by its text.",
             "inputSchema": ["type": "object", "properties": [
                 "element": element,
                 "window": ["type": "integer", "description": "Window number, when starting at coordinates."],

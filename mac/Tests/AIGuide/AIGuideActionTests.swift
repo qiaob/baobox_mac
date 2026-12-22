@@ -263,6 +263,38 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertEqual(GuideSlider.knob(in: wide, value: -5, min: 0, max: 100), CGPoint(x: 110, y: 60))
     }
 
+    /// 访达列表的一行：正中间是空白，得抓住文件名。
+    func testRowGrip() {
+        let row = CGRect(x: 100, y: 40, width: 760, height: 20)
+        let icon = CGRect(x: 120, y: 42, width: 16, height: 16), name = CGRect(x: 140, y: 41, width: 88, height: 18), date = CGRect(x: 500, y: 41, width: 120, height: 18)
+        XCTAssertEqual(GuideGrip.point(in: row, texts: [name, date], images: [icon]), CGPoint(x: 152, y: 50))
+        // 很短的字取它的中间。
+        XCTAssertEqual(GuideGrip.point(in: row, texts: [CGRect(x: 140, y: 41, width: 8, height: 18)], images: []), CGPoint(x: 144, y: 50))
+        XCTAssertEqual(GuideGrip.point(in: row, texts: [], images: [icon]), CGPoint(x: 128, y: 50))
+        // 横着滚过去了，名字不在外面：抓露着的那段。
+        XCTAssertEqual(GuideGrip.point(in: CGRect(x: 300, y: 40, width: 400, height: 20), texts: [name, date], images: [icon]), CGPoint(x: 512, y: 50))
+        XCTAssertNil(GuideGrip.point(in: row, texts: [], images: []))
+        XCTAssertNil(GuideGrip.point(in: row, texts: [CGRect(x: 0, y: 0, width: 50, height: 18)], images: []))
+    }
+
+    func testRowMerge() {
+        func part(_ role: String, _ name: String?, _ value: String? = nil) -> GuideElement { GuideElement(role: role, name: name, value: value, frameCG: .zero) }
+        func merge(_ parts: [GuideElement], selected: Bool = false) -> [String?]? { GuideRow.merge(parts, selected: selected).map { [$0.name, $0.value] } }
+        let date = part("AXStaticText", "今天 13:30"), size = part("AXStaticText", "4 KB")
+        XCTAssertEqual(merge([part("AXStaticText", "张三"), date, size]), ["张三", "今天 13:30 · 4 KB"])
+        XCTAssertEqual(merge([part("AXStaticText", "收件箱")]), ["收件箱", nil])
+        XCTAssertEqual(merge([part("AXTextField", nil, "测试文件A.txt"), date], selected: true), ["测试文件A.txt", "selected · 今天 13:30"])
+        // 文件夹那行多一个展开用的小三角，在名字前面或后面。
+        let triangle = part("AXDisclosureTriangle", nil), folder = part("AXTextField", nil, "目标文件夹")
+        XCTAssertEqual(merge([folder, triangle, date]), ["目标文件夹", "今天 13:30"])
+        XCTAssertEqual(merge([triangle, folder, date]), ["目标文件夹", "今天 13:30"])
+        // 有别的控件的不合：合了就点不到它。
+        for other in ["AXButton", "AXCheckBox", "AXTextField", "AXRow"] { XCTAssertNil(merge([part("AXStaticText", "a"), part(other, "b")]), other) }
+        XCTAssertNil(merge([part("AXButton", "b"), date]))
+        XCTAssertNil(merge([triangle]))
+        XCTAssertNil(merge([]))
+    }
+
     func testWhatACoordinateClickHits() {
         for role in ["AXStaticText", "AXLink", "AXImage"] { XCTAssertTrue(GuideActionPolicy.isPressable(name: "删除", role: role), role) }
         XCTAssertFalse(GuideActionPolicy.isPressable(name: "Please send us a note if anything looks wrong", role: "AXStaticText"))
