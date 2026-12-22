@@ -14,7 +14,8 @@ enum ScreenLock {
         let down = CGEvent(keyboardEventSource: source, virtualKey: keyQ, keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: keyQ, keyDown: false)
         down?.flags = [.maskControl, .maskCommand]
-        up?.flags = [.maskControl, .maskCommand]
+        // 抬起时不带修饰键：带着的话，系统会以为 ⌃⌘ 一直按着。
+        up?.flags = []
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
     }

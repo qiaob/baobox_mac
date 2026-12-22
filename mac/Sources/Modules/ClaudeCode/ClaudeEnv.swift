@@ -288,49 +288,6 @@ enum ClaudeEnv {
     }
 }
 
-// MARK: - JSON 文件读-改-写工具
-
-/// 对任意用户 JSON 文件（settings.json / .claude.json）的安全读-改-写。
-/// 只基于 `JSONSerialization`（`[String: Any]`），保留全部未知字段；写前把原文件复制为
-/// `<name>.baobox.bak`（每次覆盖）。**读写可能是几 MB，一律在后台线程调用。**
-enum ClaudeJSONFile {
-
-    /// 读取为字典；文件不存在或非法 → 空字典（决不 crash）。
-    static func load(_ url: URL) -> [String: Any] {
-        guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let dict = object as? [String: Any] else {
-            return [:]
-        }
-        return dict
-    }
-
-    /// 覆盖写入。写前备份，序列化用稳定选项（利于 diff）。
-    static func write(_ dict: [String: Any], to url: URL) throws {
-        let fm = FileManager.default
-        // 备份：`settings.json` → `settings.json.baobox.bak`；`.claude.json` → `.claude.json.baobox.bak`。
-        if fm.fileExists(atPath: url.path) {
-            let backup = url.appendingPathExtension("baobox.bak")
-            try? fm.removeItem(at: backup)
-            try? fm.copyItem(at: url, to: backup)
-        }
-        // 确保父目录存在。
-        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(
-            withJSONObject: dict,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        )
-        try data.write(to: url)
-    }
-
-    /// 读 → 变换 → 写回。变换闭包是纯函数，只动自己的键。
-    static func mutate(_ url: URL, _ transform: (inout [String: Any]) -> Void) throws {
-        var dict = load(url)
-        transform(&dict)
-        try write(dict, to: url)
-    }
-}
-
 /// `settings.json` 的便捷入口（TECH_DESIGN 3.1 命名的 `ClaudeSettingsFile`）。
 enum ClaudeSettingsFile {
     static func load() -> [String: Any] {

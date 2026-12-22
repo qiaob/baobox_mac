@@ -14,6 +14,7 @@ For version **0.0.8**. This manual covers every tool and every feature currently
 | [Window manager](window-manager.md) | Halves, quarters, maximize, center, across displays, layout snapshots |
 | [Menu bar](menubar.md) | Show or hide each menu bar icon; hidden and squeezed-out icons one click away at the top of the Baobox menu; move the Baobox icon to the right |
 | [Keyboard clicking](keyboard-nav.md) | Letter-label clicking, continuous mode, keyboard scrolling |
+| [Computer Use](computer-use.md) | Any AI circles what to click on your screen, or clicks and types for you if you allow it |
 | [Meeting](meeting.md) | Next-meeting countdown, one-click join, auto-detects meetings, local transcript, minutes and action items |
 | [Subtitles & Interpreting](live-translate.md) | Live captions and translation from the mic or system audio (21 languages), AI correction, spoken translation into a call; now part of Meeting |
 | [Selection assistant](selection-assistant.md) | Select text in any app → action bar: Translate, Learn, Polish, Rewrite, Natural English, Explain, Summarize |

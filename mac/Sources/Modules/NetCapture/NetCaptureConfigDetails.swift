@@ -285,12 +285,12 @@ struct MCPDetail: View {
                 }
                 ConfigFormDivider()
                 registrationRow("Claude Code", registered: inClaude,
-                                register: { try? CaptureMCPServer.registerInClaude() },
-                                unregister: { try? CaptureMCPServer.unregisterFromClaude() })
+                                register: { try CaptureMCPServer.registration.register(in: .claudeCode) },
+                                unregister: { try CaptureMCPServer.registration.unregister(from: .claudeCode) })
                 ConfigFormDivider()
                 registrationRow("Codex", registered: inCodex,
-                                register: { try? CaptureMCPServer.registerInCodex() },
-                                unregister: { try? CaptureMCPServer.unregisterFromCodex() })
+                                register: { try CaptureMCPServer.registration.register(in: .codex) },
+                                unregister: { try CaptureMCPServer.registration.unregister(from: .codex) })
                 ConfigFormDivider()
                 ConfigFormRow(title: "netcapture.config.mcp.redact", note: "netcapture.config.mcp.redactNote") {
                     Toggle("", isOn: $redact).toggleStyle(.switch).labelsHidden().controlSize(.small)
@@ -309,7 +309,7 @@ struct MCPDetail: View {
     }
 
     private func registrationRow(_ name: String, registered: Bool,
-                                 register: @escaping () -> Void, unregister: @escaping () -> Void) -> some View {
+                                 register: @escaping () throws -> Void, unregister: @escaping () throws -> Void) -> some View {
         ConfigFormRow(verbatimTitle: name) {
             StatusChip(text: registered ? "netcapture.config.mcp.registered" : "netcapture.config.mcp.notRegistered", ok: registered)
             if registered {
@@ -321,17 +321,22 @@ struct MCPDetail: View {
     }
 
     /// 写配置文件在后台做，做完重读注册状态。
-    private func run(_ work: @escaping () -> Void) {
+    private func run(_ work: @escaping () throws -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            work()
-            DispatchQueue.main.async { MainActor.assumeIsolated { refreshRegistration() } }
+            let result = Result { try work() }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if case .failure(let error) = result { NSAlert(error: error).runModal() }
+                    refreshRegistration()
+                }
+            }
         }
     }
 
     private func refreshRegistration() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let claude = CaptureMCPServer.isRegisteredInClaude()
-            let codex = CaptureMCPServer.isRegisteredInCodex()
+            let claude = CaptureMCPServer.registration.isRegistered(in: .claudeCode)
+            let codex = CaptureMCPServer.registration.isRegistered(in: .codex)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     inClaude = claude

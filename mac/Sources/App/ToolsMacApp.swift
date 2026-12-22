@@ -22,6 +22,7 @@ enum BaoboxMain {
 
     @MainActor
     static func main() {
+        TextRecognizerHelper.runIfAsked()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         Self.delegate = delegate

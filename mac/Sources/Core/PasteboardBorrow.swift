@@ -67,7 +67,8 @@ enum PasteboardBorrow {
     /// 快照全部剪贴板条目 → 写入文字 → 等物理修饰键松开（最多 0.5 秒）→ 合成 ⌘V → 0.35 秒后还原快照。
     /// 整个过程 `isActive`：写入与还原两次变更剪贴板历史都跳过，不入库。
     /// 已在借用中（划词取词、上一次粘贴还没还原）返回 false，什么也不做。需要辅助功能权限（合成按键）。
-    static func paste(_ text: String) async -> Bool {
+    /// `stillOK`：发 ⌘V 前最后问一次（上面的等待里前台可能换了），返回 false 就只还原、不粘。
+    static func paste(_ text: String, stillOK: (@MainActor () -> Bool)? = nil) async -> Bool {
         guard !isActive else { return false }
         NotificationCenter.default.post(name: willBeginNotification, object: nil)
         isActive = true
@@ -86,6 +87,10 @@ enum PasteboardBorrow {
             while !NSEvent.modifierFlags.intersection(held).isEmpty, Date() < deadline {
                 try? await Task.sleep(nanoseconds: 20_000_000)
             }
+            guard stillOK?() ?? true else {
+                restore(snapshot, to: pasteboard)
+                return false
+            }
             postCommandV()
             // 目标 App 读完剪贴板再还原，太早还原会粘出旧内容。
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -100,7 +105,8 @@ enum PasteboardBorrow {
         let down = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false)
         down?.flags = .maskCommand
-        up?.flags = .maskCommand
+        // 抬起时不带 ⌘：带着的话系统会一直以为 ⌘ 还按着（2026-12-21 实测），直到用户真的碰一下修饰键。
+        up?.flags = []
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
     }

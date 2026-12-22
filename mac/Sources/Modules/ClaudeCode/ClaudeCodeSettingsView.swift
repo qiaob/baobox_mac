@@ -1093,9 +1093,14 @@ private struct ClaudeMCPAddSheet: View {
         if !envDict.isEmpty { config["env"] = envDict }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            try? ClaudeEnv.setMCPServer(name: serverName, config: config)
+            let result = Result { try ClaudeEnv.setMCPServer(name: serverName, config: config) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    // 没写成：说明原因，表单留着，填的不丢。
+                    if case .failure(let error) = result {
+                        NSAlert(error: error).runModal()
+                        return
+                    }
                     onSaved()
                     dismiss()
                 }
