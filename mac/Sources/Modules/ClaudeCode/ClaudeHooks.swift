@@ -148,13 +148,17 @@ final class ClaudeHooksManager: ObservableObject {
     func installReporter(completion: @escaping (Bool) -> Void) {
         let url = reporterURL
         DispatchQueue.global(qos: .utility).async {
-            let ok = Self.writeScript(ClaudeHookScripts.reporterScript, to: url)
+            var ok = Self.writeScript(ClaudeHookScripts.reporterScript, to: url)
             if ok {
                 let command = Self.quotedCommand(url.path)
-                try? ClaudeSettingsFile.mutate { settings in
-                    for event in ClaudeHookScripts.reporterEvents {
-                        Self.appendBaoboxHook(into: &settings, event: event, matcher: nil, command: command)
+                do {
+                    try ClaudeSettingsFile.mutate { settings in
+                        for event in ClaudeHookScripts.reporterEvents {
+                            Self.appendBaoboxHook(into: &settings, event: event, matcher: nil, command: command)
+                        }
                     }
+                } catch {
+                    ok = false
                 }
             }
             DispatchQueue.main.async {
@@ -193,15 +197,19 @@ final class ClaudeHooksManager: ObservableObject {
         let url = guardURL
         let patternsURL = self.patternsURL
         DispatchQueue.global(qos: .utility).async {
-            let ok = Self.writeScript(ClaudeHookScripts.guardScript, to: url)
+            var ok = Self.writeScript(ClaudeHookScripts.guardScript, to: url)
             // 规则文件不存在则写默认规则。
             if !FileManager.default.fileExists(atPath: patternsURL.path) {
                 Self.writePatterns(ClaudeHookScripts.defaultGuardPatterns, url: patternsURL)
             }
             if ok {
                 let command = Self.quotedCommand(url.path)
-                try? ClaudeSettingsFile.mutate { settings in
-                    Self.appendBaoboxHook(into: &settings, event: ClaudeHookScripts.guardEvent, matcher: "Bash", command: command)
+                do {
+                    try ClaudeSettingsFile.mutate { settings in
+                        Self.appendBaoboxHook(into: &settings, event: ClaudeHookScripts.guardEvent, matcher: "Bash", command: command)
+                    }
+                } catch {
+                    ok = false
                 }
             }
             DispatchQueue.main.async {

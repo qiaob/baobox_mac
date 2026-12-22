@@ -294,8 +294,12 @@ final class ClaudeStatuslineManager: ObservableObject {
                 ok = false
             }
             if ok {
-                try? ClaudeSettingsFile.mutate { settings in
-                    settings["statusLine"] = ["type": "command", "command": path]
+                do {
+                    try ClaudeSettingsFile.mutate { settings in
+                        settings["statusLine"] = ["type": "command", "command": path]
+                    }
+                } catch {
+                    ok = false
                 }
             }
             DispatchQueue.main.async {
@@ -324,7 +328,8 @@ final class ClaudeStatuslineManager: ObservableObject {
             } catch {
                 ok = false
             }
-            try? FileManager.default.removeItem(at: url)
+            // 配置没改成就留着脚本：不然配置指向一个已经没有的文件。
+            if ok { try? FileManager.default.removeItem(at: url) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.refreshState()

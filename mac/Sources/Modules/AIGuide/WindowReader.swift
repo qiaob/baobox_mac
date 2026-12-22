@@ -421,17 +421,25 @@ enum WindowReader {
     }
 
     /// 这个点上的东西叫什么：它自己没名字就看外面几层。
+    /// 点下去触发的常是外面那层（图标外面的「删除」链接），所以撤不回来的名字优先。
     static func name(at point: CGPoint, pid: pid_t) -> (name: String?, role: String) {
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &found) == .success else { return (nil, "") }
-        var role = ""
-        for _ in 0..<4 {
+        var first: (name: String?, role: String) = (nil, ""), risky: (name: String?, role: String)?
+        for level in 0..<8 {
             guard let handle = found, let node = Node(handle), node.role != "AXWebArea", node.role != kAXWindowRole as String else { break }
-            if role.isEmpty { role = node.role }
-            if let name = node.name { return (name, node.role) }
+            // 一行字的内容在 value 里。
+            let name = node.name ?? (node.role == "AXStaticText" ? node.value : nil)
+            if first.role.isEmpty { first.role = node.role }
+            if let name, first.name == nil, level < 4 { first = (name, node.role) }
+            // 在输入框里：看到的是提示语（「发送给…」），点一下只是放光标。
+            if TextInsertionPolicy.textRoles.contains(node.role) { return (name, node.role) }
+            if risky == nil, let name, GuideActionPolicy.isPressable(name: name, role: node.role), GuideActionPolicy.click(name: name, role: node.role) == .confirm {
+                risky = (name, node.role)
+            }
             found = element(copy(handle, kAXParentAttribute))
         }
-        return (nil, role)
+        return risky ?? first
     }
 
     /// 最前面那扇窗里的网页还在加载。不是网页、说不清的都当加载完了。
@@ -475,11 +483,15 @@ enum WindowReader {
 
     /// 在这里按回车会触发的、撤不回来的按钮叫什么（发送、付款、提交……）；nil = 没有。只看网页里的。
     /// `field` 不给就看光标所在。网页不说哪些东西是一个表单：从输入框往外一层层找，最近的那层里有就算。
-    static func submitButton(pid: pid_t, field: AXUIElement?, isSpace: Bool = false) -> String? {
+    static func submitButton(pid: pid_t, field: AXUIElement?, isSpace: Bool = false, isShifted: Bool = false) -> String? {
         guard let start = field ?? element(copy(application(pid), kAXFocusedUIElementAttribute)), let node = Node(start), isInWeb(start) else { return nil }
-        // 光标就在按钮上：回车、空格都是按它。
-        if ["AXButton", "AXLink"].contains(node.role) { return node.name.flatMap { GuideActionPolicy.isRisky($0) ? $0 : nil } }
-        guard !isSpace, TextInsertionPolicy.textRoles.contains(node.role) || ["AXCheckBox", "AXRadioButton"].contains(node.role) || isEditable(start) else { return nil }
+        let isText = TextInsertionPolicy.textRoles.contains(node.role) || isEditable(start)
+        // 焦点就在按钮、链接、菜单项上：回车、空格都是按它，带不带 ⇧ 都一样。
+        if !isText, !["AXCheckBox", "AXRadioButton", "AXWebArea", "AXGroup"].contains(node.role) {
+            return node.name.flatMap { GuideActionPolicy.isRisky($0) ? $0 : nil }
+        }
+        // 多行的输入框里 ⇧↩ 是换行；单行的照样提交。
+        guard !isSpace, isText || node.role.hasSuffix("Box") || node.role == "AXRadioButton", !(isShifted && (node.role == "AXTextArea" || isEditable(start) && node.role != "AXTextField")) else { return nil }
         let subrole = string(copy(start, kAXSubroleAttribute))
         if subrole == (kAXSearchFieldSubrole as String) || GuideActionPolicy.isSearch(node.name ?? "") { return nil }
         let secure = kAXSecureTextFieldSubrole as String

@@ -18,6 +18,8 @@ final class AIGuideService: ObservableObject {
     var usedApproval = false
     /// 正在做 `run_steps`：每一步做完不读整扇窗。
     var isRunningSteps = false
+    /// 长按、拖动时左键按在哪；nil = 没按着。
+    var heldAt: CGPoint?
     /// 正在做动作的客户端；一次只做一个。
     var actingClient: String?
     /// 用户每叫停一次加一：进行中的动作发现变了就不再往下做。
@@ -34,6 +36,8 @@ final class AIGuideService: ObservableObject {
         let client: String
         /// 整扇窗都在里面（没用过滤词）：动手之后可以只说变化。
         let isWhole: Bool
+        /// `run_steps` 中间读的，AI 没见过，做完就丢。
+        var isScratch = false
     }
 
     /// 同一个 AX 元素。
@@ -45,12 +49,16 @@ final class AIGuideService: ObservableObject {
 
     /// 最近几次 `look`，新的在后。
     private var snapshots: [Snapshot] = []
-    private static let maxSnapshots = 8
+    /// 每个客户端各留这么多；`run_steps` 中间读的另算，不挤掉 AI 手里的编号。
+    private static let maxSnapshots = 8, maxScratch = 4
     /// 从随机数起：Baobox 重启后，AI 手里的旧编号不会碰巧指到新元素上。
     private var nextSnapshot = Int.random(in: 1...899)
 
     /// 被用户叫停、还没同意继续的客户端：一直允许的 App 也要先问一次。
-    private(set) var stoppedClients: Set<String> = []
+    /// 值 = 叫停之后用户又重新同意过的 App。
+    private var stoppedClients: [String: Set<String>] = [:]
+    /// 叫停之后还没说能继续。
+    func isStopped(_ client: String, _ bundleID: String) -> Bool { stoppedClients[client].map { !$0.contains(bundleID) } ?? false }
 
     private init() {
         func saved(_ key: String) -> GuideGrants {
@@ -123,19 +131,19 @@ final class AIGuideService: ObservableObject {
     func recordActionAnswer(_ answer: GuideGrants.Answer, client: String, bundleID: String, appName: String) {
         guard Self.actionsEnabled else { return }
         actionGrants.record(answer, client: client, bundleID: bundleID, appName: appName)
-        if answer != .never { stoppedClients.remove(client) }
+        if answer != .never { stoppedClients[client]?.insert(bundleID) }
         saveGrants()
     }
 
     /// 叫停之后用户点了「继续」：一直允许的照旧。
-    func resumeActions(client: String) { stoppedClients.remove(client) }
+    func resumeActions(client: String) { stoppedClients[client] = nil }
 
     /// 用户按了 Esc / 「停止」：手上的动作作废，这个客户端再要操作得重新问。
     private func stopActions(client: String) {
         actionGeneration += 1
         approvals = [:]
         actionGrants.dropTemporary(client: client)
-        stoppedClients.insert(client)
+        stoppedClients[client] = []
         GuideConsentPanel.shared.cancelActions(client: client)
     }
 
@@ -144,7 +152,7 @@ final class AIGuideService: ObservableObject {
         actionGeneration += 1
         approvals = [:]
         actionGrants.dropTemporary(all: true)
-        stoppedClients = []
+        stoppedClients = [:]
         GuideConsentPanel.shared.cancelActions()
         GuideSession.shared.end()
     }
@@ -161,7 +169,7 @@ final class AIGuideService: ObservableObject {
         GuideOverlay.shared.clear(client: client)
         grants.removeAll(client: client)
         actionGrants.removeAll(client: client)
-        stoppedClients.remove(client)
+        stoppedClients[client] = nil
         if actingClient == client { actionGeneration += 1 }
         GuideSession.shared.end(client: client)
         saveGrants()
@@ -236,7 +244,7 @@ final class AIGuideService: ObservableObject {
 
     /// 已经允许过了，读一遍。`afterAction`：动手之后带回结果，能只说变化就只说变化。
     func read(_ app: NSRunningApplication, bundleID: String, _ arguments: LookArguments, client: String,
-              afterAction: Bool = false) async -> MCPToolResult {
+              afterAction: Bool = false, scratch: Bool = false) async -> MCPToolResult {
         let isDock = bundleID == WindowReader.dockBundleID
         let pid = app.processIdentifier
         let name = Self.name(of: app)
@@ -266,8 +274,9 @@ final class AIGuideService: ObservableObject {
         let id = nextSnapshot
         nextSnapshot += 1
         snapshots.append(Snapshot(id: id, pid: pid, bundleID: bundleID, appName: name, windowID: scan.window.id, items: scan.items,
-                                  client: client, isWhole: arguments.query == nil && !isDock))
-        if snapshots.count > Self.maxSnapshots { snapshots.removeFirst(snapshots.count - Self.maxSnapshots) }
+                                  client: client, isWhole: arguments.query == nil && !isDock, isScratch: scratch))
+        let same = snapshots.indices.filter { snapshots[$0].client == client && snapshots[$0].isScratch == scratch }
+        for index in same.dropLast(scratch ? Self.maxScratch : Self.maxSnapshots).reversed() { snapshots.remove(at: index) }
 
         var text = GuideText.Snapshot(id: id, app: name, bundleID: bundleID, windowID: scan.window.id, windowTitle: scan.title,
                                       windowFrame: scan.window.frame, elements: scan.items.map(\.element), menus: afterAction ? [] : scan.menus)
@@ -446,11 +455,8 @@ final class AIGuideService: ObservableObject {
 
     func latestSnapshot(pid: pid_t, client: String) -> Snapshot? { snapshots.last { $0.client == client && $0.pid == pid } }
 
-    /// 一串步骤里读了很多遍，AI 都没见过：做完把它见过的放回来。
-    var snapshotState: [Snapshot] { snapshots }
-    func restoreSnapshots(_ known: [Snapshot], client: String) {
-        snapshots = known.filter { $0.client == client } + snapshots.filter { $0.client != client }
-    }
+    /// 一串步骤里读了很多遍，AI 都没见过：做完丢掉。
+    func dropScratch() { snapshots.removeAll(where: \.isScratch) }
 
     /// 按窗口号找：读过的才算。
     func snapshot(window: Int, client: String) throws -> Snapshot {

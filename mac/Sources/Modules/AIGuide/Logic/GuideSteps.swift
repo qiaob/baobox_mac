@@ -139,7 +139,7 @@ enum GuideFinder {
             switch want {
             case .any: return true
             case .field: return fields.contains(element.role)
-            case .toggle: return toggles.contains(element.role) || element.role == "AXMenuItem"
+            case .toggle: return toggles.contains(element.role)
             case .popup: return popups.contains(element.role)
             case .option: return element.place != .menuBar && !fields.contains(element.role) && !popups.contains(element.role)
             }

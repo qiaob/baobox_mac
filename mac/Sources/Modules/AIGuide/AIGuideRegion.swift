@@ -5,6 +5,7 @@ import os
 extension AIGuideService {
     struct RegionWatch {
         let region: GuideRegion
+        let pid: pid_t
         let windowID: Int
         let windowFrame: CGRect
         let windows: [Int]
@@ -39,7 +40,7 @@ extension AIGuideService {
         }
         let before = remember ? await GuideCapture.image(target).map(GuideCapture.fingerprint) : nil
         Self.regionLog.notice("region ready in \(Date().timeIntervalSince(start), format: .fixed(precision: 2))s")
-        return .success(RegionWatch(region: region, windowID: found.window.id, windowFrame: frame, windows: found.pictureWindows, target: target, before: before))
+        return .success(RegionWatch(region: region, pid: pid, windowID: found.window.id, windowFrame: frame, windows: found.pictureWindows, target: target, before: before))
     }
 
     /// 窗口还在原处；换了、挪了、关了就不能照原来的范围读。
@@ -81,7 +82,10 @@ extension AIGuideService {
         guard let image = await GuideCapture.sure(image, watch.target, windows: watch.windows, window: watch.windowFrame) else {
             return "The region could not be captured. Look again."
         }
+        // 动手之后可能刚冒出登录框：再查一遍（和认字同时做，不多等）。
+        async let answer = settle ? Self.touching(watch.pid) { WindowReader.picture(pid: watch.pid, windowID: watch.windowID)?.answer } : nil
         let text = await Self.inBackground { Self.recognize(image, watch) }
+        if await answer == .passwordField { return "The region was not read: the window has a password field now." }
         Self.regionLog.notice("region: settle \(settled.timeIntervalSince(start), format: .fixed(precision: 2))s, recognize \(Date().timeIntervalSince(settled), format: .fixed(precision: 2))s")
         return "Region of window \(watch.windowID)." + note + "\n" + (text ?? "Recognizing the text failed. This does not mean that there is no text. Try once more.")
     }

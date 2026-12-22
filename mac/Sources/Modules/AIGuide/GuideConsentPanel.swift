@@ -153,6 +153,8 @@ final class GuideConsentPanel {
     private func present(_ request: Request) {
         GuideOverlay.shared.clear()
         let host = GuideHostingView(rootView: GuideConsentView(question: request.question, client: AIGuideClient.title(request.client), icon: request.icon) { [weak self] answer in
+            // Baobox 替 AI 点的那一下正好落在刚弹出来的窗上：不算数，只认用户自己点的。
+            if NSApp.currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) { return }
             self?.finish(request, answer)
         })
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

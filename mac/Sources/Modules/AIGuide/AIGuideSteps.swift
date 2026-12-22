@@ -16,7 +16,7 @@ extension AIGuideService {
         let bundleID = app.bundleIdentifier ?? Self.name(of: app)
         try await permitSteps(app, bundleID: bundleID, client, generation)
 
-        let start = Date(), known = snapshotState
+        let start = Date()
         var window = GuideArguments.integer(raw["window"])
         var done: [String] = [], stopped: String?
         isRunningSteps = true
@@ -39,7 +39,7 @@ extension AIGuideService {
         }
         isRunningSteps = false
         // 中间读过的 AI 没见过：和它上次看到的比。
-        restoreSnapshots(known, client: client)
+        dropScratch()
         let head = (stopped ?? "All \(steps.count) steps are done.") + (done.isEmpty ? "" : "\nDone:\n" + done.joined(separator: "\n"))
         guard isActive(client), actionGeneration == generation, mayLook(client, bundleID) else { return .error(head) }
         guard !app.isTerminated else { return .text(head + "\n\(Self.name(of: app)) is no longer running.") }
@@ -66,7 +66,7 @@ extension AIGuideService {
         defer { window = nil }
         // 前面的步骤可能开了新窗口（cmd+n）：那是我们自己开的，读过就能接着在里面按键、打字。第一步不行，免得按进用户的另一扇窗。
         func noteFront() async {
-            if !isFirst { _ = await read(app, bundleID: bundleID, LookArguments([:]), client: client) }
+            if !isFirst { _ = await read(app, bundleID: bundleID, LookArguments([:]), client: client, scratch: true) }
         }
         switch step.action {
         case .click(let target):
@@ -105,9 +105,12 @@ extension AIGuideService {
             return try act(await press(PressArguments(raw), client, generation))
         case .wait(let text, let gone, let seconds):
             let start = Date()
+            var absent = 0
             while true {
+                // nil = 这一遍没读到（App 忙、窗口不在这个桌面）：不能当成「没了」。App 忙时还可能只读到一半，连着两遍都没有才算。
                 let isThere = try await isShown(text, app, window: window, client, generation)
-                if isThere != gone { return gone ? "gone" : "it is there" }
+                absent = isThere == false ? absent + 1 : 0
+                if gone ? absent >= 2 : isThere == true { return gone ? "gone" : "it is there" }
                 guard Date().timeIntervalSince(start) < seconds else {
                     throw GuideArgumentError(message: gone ? "it is still there after \(Int(seconds)) seconds" : "it did not appear within \(Int(seconds)) seconds")
                 }
@@ -139,12 +142,14 @@ extension AIGuideService {
         let start = Date()
         while true {
             try stillRunning(client, generation)
+            // 等的时候状态条和 Esc 也得在。
+            GuideSession.shared.begin(client: client, app: Self.name(of: app))
             // 先只找对得上的（大页面也能找全）；没有再整扇读一遍，按旁边的字认。
             for query in [name, nil] {
                 var raw: [String: Any] = [:]
                 raw["query"] = query
                 raw["window"] = window
-                let reply = await read(app, bundleID: bundleID, LookArguments(raw), client: client)
+                let reply = await read(app, bundleID: bundleID, LookArguments(raw), client: client, scratch: true)
                 if reply.isError { throw GuideArgumentError(message: reply.content.first?["text"] as? String ?? "the window could not be read") }
                 guard let latest = latestSnapshot(pid: app.processIdentifier, client: client) else { break }
                 let elements = latest.items.map { $0?.element }
@@ -156,7 +161,7 @@ extension AIGuideService {
                 case .several(let indexes):
                     // 只找名字时读不到同一行别的字：整扇再读一遍。
                     raw["query"] = nil
-                    _ = await read(app, bundleID: bundleID, LookArguments(raw), client: client)
+                    _ = await read(app, bundleID: bundleID, LookArguments(raw), client: client, scratch: true)
                     let around = latestSnapshot(pid: app.processIdentifier, client: client)?.items.map { $0?.element } ?? []
                     let lines = indexes.prefix(12).enumerated().compactMap { order, index in
                         elements[index].map { "nth=\(order + 1): \(GuideElement.shortRole($0.role)) \"\($0.name ?? "")\"" + ($0.place == .offscreen ? " offscreen" : "") + Self.rowNote($0, around) }
@@ -179,12 +184,13 @@ extension AIGuideService {
         return text.isEmpty ? "" : " in the row \"\(text)\""
     }
 
-    private func isShown(_ text: String, _ app: NSRunningApplication, window: Int?, _ client: String, _ generation: Int) async throws -> Bool {
+    private func isShown(_ text: String, _ app: NSRunningApplication, window: Int?, _ client: String, _ generation: Int) async throws -> Bool? {
         try stillRunning(client, generation)
+        GuideSession.shared.begin(client: client, app: Self.name(of: app))
         let pid = app.processIdentifier
         guard !app.isTerminated else { throw GuideArgumentError(message: "\(Self.name(of: app)) is no longer running") }
         return await Self.touching(pid) {
-            (try? WindowReader.scan(pid: pid, windowID: window, query: text))?.items.contains { $0.element.place != .menuBar && $0.element.place != .offscreen } ?? false
+            (try? WindowReader.scan(pid: pid, windowID: window, query: text))?.items.contains { $0.element.place != .menuBar && $0.element.place != .offscreen }
         }
     }
 }

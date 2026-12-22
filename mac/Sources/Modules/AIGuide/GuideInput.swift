@@ -32,9 +32,17 @@ enum GuideInput {
             if window.pid == pid { return false }
             let isFloating = (1..<Int(CGWindowLevelForKey(.dockWindow))).contains(window.layer) && window.pid != AIGuideService.ownPID
                 && WindowReader.nearestScreen(to: window.frame).map { window.frame.width < $0.width * 0.9 || window.frame.height < $0.height * 0.9 } ?? false
-            if window.layer == 0 || isFloating { return true }
+            if window.layer == 0 || isFloating || isPopover(window) { return true }
         }
         return true
+    }
+
+    /// 别的 App 从菜单栏弹出来的小面板：层级很高，点下去是给它的。系统的（程序坞、通知中心）有盖满屏幕的透明窗，不算。
+    private static func isPopover(_ window: WindowReader.ScreenWindow) -> Bool {
+        guard window.layer >= Int(CGWindowLevelForKey(.dockWindow)), window.pid != AIGuideService.ownPID,
+              let screen = WindowReader.nearestScreen(to: window.frame), window.frame.width < screen.width * 0.6, window.frame.height < screen.height * 0.8,
+              let owner = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier else { return false }
+        return !owner.hasPrefix("com.apple.")
     }
 
     /// 把 App 带到前台，并把这扇窗提到最上面。

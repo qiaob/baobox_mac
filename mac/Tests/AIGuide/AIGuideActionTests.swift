@@ -256,4 +256,10 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertEqual(GuideSlider.knob(in: tall, value: 100, min: 0, max: 100), CGPoint(x: 10, y: 10))
         XCTAssertNil(GuideSlider.knob(in: wide, value: 1, min: 5, max: 5))
     }
+
+    func testWhatACoordinateClickHits() {
+        for role in ["AXStaticText", "AXLink", "AXImage"] { XCTAssertTrue(GuideActionPolicy.isPressable(name: "删除", role: role), role) }
+        XCTAssertFalse(GuideActionPolicy.isPressable(name: "Please send us a note if anything looks wrong", role: "AXStaticText"))
+        XCTAssertFalse(GuideActionPolicy.isPressable(name: "Post by someone", role: "AXGroup"))
+    }
 }

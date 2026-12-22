@@ -56,10 +56,14 @@ enum TextRecognizer {
 
     /// 同步识别一张图。失败/无结果都返回空 `Result`，不抛错、不 crash。
     static func recognize(_ image: CGImage, languages: [String]) -> Result {
+        guard isReadable(image) else { return Result(text: "", barcodes: []) }
         if !isBroken, let result = recognizeHere(image, languages: languages) { return result }
         noteBroken()
         return TextRecognizerHelper.run(.init(languages: languages), image: image)?.result ?? Result(text: "", barcodes: [])
     }
+
+    /// 边长 ≤ 2 像素的图 Vision 直接报错，那不是识别坏了。
+    private static func isReadable(_ image: CGImage) -> Bool { image.width > 2 && image.height > 2 }
 
     /// 本进程里的识别报过错：之后都换新进程认（见 `TextRecognizerHelper`）。
     private static let broken = OSAllocatedUnfairLock(initialState: false)
@@ -128,6 +132,7 @@ enum TextRecognizer {
     /// 跨块的长句在块里是断的，用整张认出来的。
     /// nil = 识别失败（和「画面里没有字」是两回事）。
     static func pieces(_ image: CGImage, languages: [String], columns: Int, rows: Int) -> [Piece]? {
+        guard isReadable(image) else { return [] }
         if !isBroken, let found = piecesHere(image, languages: languages, columns: columns, rows: rows) { return found }
         noteBroken()
         return TextRecognizerHelper.run(.init(languages: languages, columns: columns, rows: rows), image: image)?.pieces

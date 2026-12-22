@@ -23,6 +23,11 @@ enum GuideActionPolicy {
         return nil
     }
 
+    /// 坐标落在这上面，点的多半就是它：控件，或者短短一行字（长句子里碰巧有「发送」不算）。
+    static func isPressable(name: String, role: String) -> Bool {
+        role == "AXStaticText" ? name.count <= 24 : ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXImage", "AXCell"].contains(role)
+    }
+
     static func click(name: String?, role: String) -> Verdict {
         // 输入框点一下只是把光标放进去；名字常是提示语（「发送给…」）。密码框也能点：密码管理器的填充菜单要点了才出来。
         if TextInsertionPolicy.textRoles.contains(role) { return .allowed }

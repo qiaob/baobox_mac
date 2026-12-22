@@ -37,5 +37,8 @@ final class AIGuideTool: ToolModule {
 
     func activate() { AIGuideServer.shared.startIfEnabled() }
 
-    func willTerminate() { AIGuideServer.shared.stop() }
+    func willTerminate() {
+        AIGuideService.shared.releaseMouse()
+        AIGuideServer.shared.stop()
+    }
 }
