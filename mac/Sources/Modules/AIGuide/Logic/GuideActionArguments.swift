@@ -12,6 +12,8 @@ struct ClickArguments: Equatable {
     let target: Target
     let right: Bool
     let double: Bool
+    /// 做完只读这一块。
+    let region: GuideRegion?
 
     init(_ raw: [String: Any]) throws {
         if raw["element"] == nil, let window = GuideArguments.integer(raw["window"]) {
@@ -24,6 +26,7 @@ struct ClickArguments: Equatable {
         }
         right = GuideArguments.text(raw["button"])?.lowercased() == "right"
         double = raw["double"] as? Bool ?? false
+        region = try GuideRegion.parse(raw)
         guard !(right && double) else { throw GuideArgumentError(message: "double only works with the left button") }
     }
 }
@@ -69,12 +72,15 @@ struct PressArguments: Equatable {
     /// 只按给这扇窗；不给 = 最前面那扇。
     let window: Int?
     let keys: [GuideKey]
+    /// 按完只读这一块。
+    let region: GuideRegion?
 
     init(_ raw: [String: Any]) throws {
         guard let app = GuideArguments.text(raw["app"]) else { throw GuideArgumentError(message: "app is required") }
         self.app = app
         window = GuideArguments.integer(raw["window"])
         keys = try GuideKey.sequence(raw["keys"] as? String ?? "")
+        region = try GuideRegion.parse(raw)
     }
 }
 

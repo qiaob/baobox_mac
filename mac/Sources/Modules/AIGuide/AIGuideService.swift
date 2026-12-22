@@ -79,7 +79,12 @@ final class AIGuideService: ObservableObject {
     func call(_ name: String, _ arguments: [String: Any], client: String) async -> MCPToolResult {
         guard isActive(client) else { return Self.inactive }
         switch name {
-        case "look": return await look(LookArguments(arguments), client: client)
+        case "look":
+            do {
+                return await look(LookArguments(arguments), region: try GuideRegion.parse(arguments), client: client)
+            } catch {
+                return .error((error as? GuideArgumentError)?.message ?? "invalid arguments")
+            }
         case "point":
             do {
                 return await point(try PointArguments(arguments), client: client)
@@ -200,7 +205,7 @@ final class AIGuideService: ObservableObject {
 
     // MARK: - look
 
-    private func look(_ arguments: LookArguments, client: String) async -> MCPToolResult {
+    private func look(_ arguments: LookArguments, region: GuideRegion?, client: String) async -> MCPToolResult {
         guard Permissions.hasAccessibility else {
             return .error("Baobox has no \(Permissions.accessibilityName) permission, so it cannot read windows. Ask the user to turn it on in Baobox settings, Computer Use.")
         }
@@ -213,6 +218,15 @@ final class AIGuideService: ObservableObject {
         let bundleID = app.bundleIdentifier ?? Self.name(of: app)
         // 程序坞只给 App 名（见 `scanDock`），不用问。
         if bundleID != WindowReader.dockBundleID, let refusal = await requestAccess(client: client, app: app, bundleID: bundleID) { return refusal }
+        if let region {
+            guard bundleID != WindowReader.dockBundleID else { return .error("read_region does not work with the Dock.") }
+            switch await watchRegion(region, pid: app.processIdentifier, window: arguments.window, remember: false) {
+            case .failure(let error): return .error(error.message)
+            case .success(let watch):
+                let text = await readRegion(watch, settle: false)
+                return isActive(client) && mayLook(client, bundleID) ? .text(text) : Self.inactive
+            }
+        }
         return await read(app, bundleID: bundleID, arguments, client: client)
     }
 
@@ -324,15 +338,17 @@ final class AIGuideService: ObservableObject {
 
     /// 在本机认窗口画面上的字，每行一段：文字 + 相对窗口左上角的位置。图不出这台电脑。
     private static func pictureText(_ shot: GuideCapture.Shot, origin: CGPoint) async -> [String]? {
-        let size = shot.frame.size, left = origin.x, top = origin.y
-        return await inBackground {
-            TextRecognizer.pieces(shot.image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages,
-                                  columns: max(1, min(4, Int((size.width / 500).rounded()))), rows: max(1, min(4, Int((size.height / 320).rounded()))))?
+        await inBackground { pictureLines(shot.image, size: shot.frame.size, origin: origin) }
+    }
+
+    /// 后台线程调。`size` 是图对应的点数。
+    nonisolated static func pictureLines(_ image: CGImage, size: CGSize, origin: CGPoint) -> [String]? {
+        TextRecognizer.pieces(image, languages: TextRecognizer.LanguageOption.preferred.visionLanguages,
+                              columns: max(1, min(4, Int((size.width / 500).rounded()))), rows: max(1, min(4, Int((size.height / 320).rounded()))))?
             .prefix(200).map { piece in
-                "\"\(GuideText.oneLine(piece.text, limit: GuideText.maxValueLength))\" at \(Int(piece.box.minX * size.width + left)),\(Int(piece.box.minY * size.height + top)) "
+                "\"\(GuideText.oneLine(piece.text, limit: GuideText.maxValueLength))\" at \(Int(piece.box.minX * size.width + origin.x)),\(Int(piece.box.minY * size.height + origin.y)) "
                     + "\(Int(piece.box.width * size.width))x\(Int(piece.box.height * size.height))"
             }
-        }
     }
 
     private func listApps(client: String) async -> MCPToolResult {

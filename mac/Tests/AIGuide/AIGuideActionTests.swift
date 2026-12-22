@@ -128,4 +128,38 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertTrue(GuideGeometry.isToolbar(tabs, of: page.union(bar)))
         XCTAssertFalse(GuideGeometry.isToolbar(CGRect(x: 0, y: 33, width: 1512, height: 151), of: page))
     }
+
+    func testRegionArguments() throws {
+        XCTAssertNil(try GuideRegion.parse([:]))
+        XCTAssertNil(try GuideRegion.parse(["read_region": NSNull(), "read_grid": NSNull()]))
+        XCTAssertThrowsError(try GuideRegion.parse(["read_grid": [4, 4]]))
+        for bad in [[1, 2, 3], [0, 0, 4, 4]] as [[Any]] { XCTAssertThrowsError(try GuideRegion.parse(["read_region": bad])) }
+        XCTAssertThrowsError(try GuideRegion.parse(["read_region": [1, 2, "x", 90]]))
+        for bad in [[4], [0, 4], [4, 21], [1.5, 2]] as [[Any]] {
+            XCTAssertThrowsError(try GuideRegion.parse(["read_region": [0, 0, 80, 80], "read_grid": bad]))
+        }
+        let region = try GuideRegion.parse(["read_region": "[870, 255, 280, 280]", "read_grid": [4, 5]])
+        XCTAssertEqual(region, GuideRegion(rect: CGRect(x: 870, y: 255, width: 280, height: 280), grid: .init(columns: 4, rows: 5)))
+        XCTAssertEqual(try PressArguments(["app": "a", "keys": "up", "read_region": [0, 0, 80, 80]]).region?.grid, nil)
+    }
+
+    func testGridCells() {
+        let grid = GuideRegion.Grid(columns: 2, rows: 2)
+        func box(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat) -> CGRect { CGRect(x: x, y: y, width: width, height: 0.1) }
+        XCTAssertEqual(grid.place([("8", box(0.2, 0.2, 0.05)), ("64", box(0.7, 0.7, 0.1))]), ["8", nil, nil, "64"])
+        // 两格连成一段的不要，两格都留给单独认。
+        XCTAssertEqual(grid.place([("8 64", box(0.1, 0.2, 0.8)), ("2", box(0.7, 0.7, 0.1))]), [nil, nil, nil, "2"])
+        XCTAssertEqual(grid.text(["8", ".", "?", "64"]), "8 | .\n? | 64")
+        XCTAssertEqual(grid.cell(3), CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
+    }
+
+    func testInk() {
+        var pixels = [UInt8](repeating: 200, count: 20 * 20 * 4)
+        let all = CGRect(x: 0, y: 0, width: 20, height: 20)
+        XCTAssertFalse(GuideInk.hasInk(pixels, width: 20, area: all))
+        for x in 5..<15 { pixels[(10 * 20 + x) * 4] = 40 }
+        XCTAssertTrue(GuideInk.hasInk(pixels, width: 20, area: all))
+        XCTAssertFalse(GuideInk.hasInk(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 20, height: 8)))
+        XCTAssertFalse(GuideInk.hasInk(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 40, height: 40)))
+    }
 }

@@ -84,6 +84,7 @@ extension AIGuideService {
         let rect = try await approach(subject, client, generation)
         let handle = try self.handle(subject), inWeb = subject.item?.inWeb == true
         let point = CGPoint(x: rect.midX, y: rect.midY)
+        let watch = try await watch(arguments.region, subject, client, generation)
         try ready(subject, client, generation)
         let isOwn = subject.pid == Self.ownPID
         let done = await Self.touching(subject.pid) { () -> Bool in
@@ -97,7 +98,7 @@ extension AIGuideService {
         guard done else { throw Self.stop("not_visible: something else is covering the element. Look again.") }
         // 开菜单不算「做过别的」：菜单里要确认的那一项，用户去点「允许」时菜单会收起，得重开。
         let place = subject.item?.element.place
-        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right || place == .menuBar || place == .openMenu)
+        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right || place == .menuBar || place == .openMenu, watch: watch)
     }
 
     /// 画出来的东西（游戏棋盘、图表）没有元素，按坐标点。那里要是有个叫「删除」的，照样先问。
@@ -117,6 +118,7 @@ extension AIGuideService {
             try await check(verdict, label, subject, client, generation)
             point = try await approach(subject, client, generation).center
         }
+        let watch = try await watch(arguments.region, subject, client, generation)
         try ready(subject, client, generation)
         let final = point
         let done = await Self.touching(pid) { () -> Bool in
@@ -125,7 +127,7 @@ extension AIGuideService {
             return true
         }
         guard done else { throw Self.stop("not_visible: something else is covering that spot. Look again.") }
-        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right)
+        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right, watch: watch)
     }
 
     private func type(_ arguments: TypeArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
@@ -264,6 +266,7 @@ extension AIGuideService {
         }
         try await bringForward(subject, client, generation)
         try await checkFrontWindow(subject, client)
+        let watch = try await watch(arguments.region, subject, client, generation)
         let isTerminal = TextInsertionPolicy.isTerminal(bundleID: subject.bundleID)
         var pressed: [String] = []
         var leaving: LeavingPage?
@@ -288,7 +291,7 @@ extension AIGuideService {
             approvals = [:]
             throw Self.stop("Only pressed: \(done). The rest was not pressed. \(stop.message)")
         }
-        return await finish("pressed \(all)", L("aiguide.log.press \(all)"), subject, client, generation, leaving: leaving)
+        return await finish("pressed \(all)", L("aiguide.log.press \(all)"), subject, client, generation, leaving: leaving, watch: watch)
     }
 
     private func scroll(_ arguments: ScrollArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
@@ -401,6 +404,17 @@ extension AIGuideService {
     }
 
     // MARK: - 动手之前
+
+    /// 动手前记下要读的那块的样子；读不了就当场说，不先动手。
+    private func watch(_ region: GuideRegion?, _ subject: Subject, _ client: String, _ generation: Int) async throws -> RegionWatch? {
+        guard let region else { return nil }
+        let found = await watchRegion(region, pid: subject.pid, window: subject.windowID, remember: true)
+        try stillGoing(client, generation)
+        switch found {
+        case .success(let watch): return watch
+        case .failure(let error): throw Self.stop("Nothing was done. \(error.message)")
+        }
+    }
 
     private func subject(of id: GuideElementID, _ client: String) throws -> Subject {
         let (snapshot, item) = try item(id)
@@ -664,7 +678,7 @@ extension AIGuideService {
 
     /// 记一笔，等界面变完，带上新的清单。
     private func finish(_ outcome: String, _ label: String, _ subject: Subject, _ client: String, _ generation: Int,
-                        opensMenu: Bool = false, leaving: LeavingPage? = nil) async -> MCPToolResult {
+                        opensMenu: Bool = false, leaving: LeavingPage? = nil, watch: RegionWatch? = nil) async -> MCPToolResult {
         record(label, subject, client)
         // 许可只管眼前这一下：用掉了、或做了别的动作，都作废。
         if usedApproval || !opensMenu { approvals = [:] }
@@ -673,6 +687,13 @@ extension AIGuideService {
         do {
             try stillGoing(client, generation)
             GuideSession.shared.begin(client: client, app: subject.app)
+            if let watch, leaving == nil {
+                let text = await readRegion(watch, settle: true)
+                try stillGoing(client, generation)
+                guard mayLook(client, subject.bundleID) else { return Self.inactive }
+                if await Self.inBackground({ Self.isInPlace(watch) }) { return .text("\(outcome). \(text)") }
+                // 窗口关了、挪了、换了大小：那块已经不是原来的，照常读整扇。
+            }
             window = await waitForWindow(subject, client)
             // 点了链接、按了回车：等网页加载完再读。
             note = try await waitForPage(subject, leaving: leaving, client, generation)

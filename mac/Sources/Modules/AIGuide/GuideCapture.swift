@@ -12,7 +12,52 @@ enum GuideCapture {
         let frame: CGRect
     }
 
-    static func capture(windows ids: [Int], frame: CGRect) async -> Shot? {
+    /// 备好的截图范围，可以反复截。
+    struct Target {
+        let filter: SCContentFilter
+        let configuration: SCStreamConfiguration
+        let windows: [SCWindow]
+        let scale: CGFloat
+        /// 截的那块，CG 全局坐标。
+        let frame: CGRect
+    }
+
+    static func image(_ target: Target) async -> CGImage? {
+        try? await SCScreenshotManager.captureImage(contentFilter: target.filter, configuration: target.configuration)
+    }
+
+    /// 一小块空白可能真是空白，也可能是没截到：空白时截整扇窗再裁一次。
+    static func sure(_ image: CGImage?, _ target: Target, windows: [Int], window: CGRect) async -> CGImage? {
+        if let image, !isBlank(image) { return image }
+        guard let whole = await capture(windows: windows, frame: window) else { return image }
+        let scale = CGFloat(whole.image.width) / whole.frame.width
+        let part = target.frame.offsetBy(dx: -whole.frame.minX, dy: -whole.frame.minY)
+        return whole.image.cropping(to: CGRect(x: part.minX * scale, y: part.minY * scale, width: part.width * scale, height: part.height * scale).integral) ?? image
+    }
+
+    static func pixels(_ image: CGImage) -> [UInt8] { pixels(image, width: image.width, height: image.height) ?? [] }
+
+    /// 缩小了的样子，用来看画面有没有变。
+    static func fingerprint(_ image: CGImage) -> [UInt8] { pixels(image, width: 128, height: 128) ?? [] }
+
+    static func looksSame(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 6 }
+    }
+
+    /// RGBA，从上到下。
+    private static func pixels(_ image: CGImage, width: Int, height: Int) -> [UInt8]? {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    static func target(windows ids: [Int], frame: CGRect) async -> Target? {
         guard Permissions.hasScreenRecording,
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               let display = content.displays.max(by: { area($0.frame.intersection(frame)) < area($1.frame.intersection(frame)) }) else { return nil }
@@ -27,8 +72,14 @@ enum GuideCapture {
         config.height = Int((part.height * scale).rounded())
         config.showsCursor = false
         config.captureResolution = .best
+        return Target(filter: filter, configuration: config, windows: windows, scale: scale, frame: part)
+    }
+
+    static func capture(windows ids: [Int], frame: CGRect) async -> Shot? {
+        guard let target = await target(windows: ids, frame: frame) else { return nil }
+        let windows = target.windows, part = target.frame, scale = target.scale, config = target.configuration
         // 附属窗口照样画进来（默认就是）：全屏 Brave 的标签栏、地址栏就是附属窗口，去掉的话顶上一片空白。
-        let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let image = await image(target)
         if let image, !isBlank(image) { return Shot(image: image, frame: part) }
         // 截出来一片空白：改成只截这一扇窗（不带附属窗口，免得被缩小）。整扇都在屏幕里、没有拆出去的工具栏时位置才对得上。
         log.notice("picture \(image == nil ? "failed" : "blank", privacy: .public), \(windows.count) windows, \(config.width)x\(config.height)")
@@ -50,16 +101,7 @@ enum GuideCapture {
 
     /// 整张一个颜色（或全透明）。
     private static func isBlank(_ image: CGImage) -> Bool {
-        let side = 32
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return false }
+        guard let pixels = pixels(image, width: 32, height: 32) else { return false }
         return (0..<4).allSatisfy { channel in
             let values = stride(from: channel, to: pixels.count, by: 4).map { pixels[$0] }
             return (values.max() ?? 0) - (values.min() ?? 0) <= 2

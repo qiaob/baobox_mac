@@ -77,6 +77,13 @@ enum WindowReader {
     static func window(_ id: Int, in windows: [ScreenWindow]) -> ScreenWindow? { joined(id, windows)?.window }
 
     /// 截图时要放进去的窗：它自己，加上拆出去的那几条。
+    /// 只要画面、不列元素时用：哪扇窗、能不能截、要放进去哪几扇。
+    static func picture(pid: pid_t, windowID: Int?) -> (window: ScreenWindow, answer: ScreenshotAnswer, pictureWindows: [Int])? {
+        let app = application(pid), windows = readableWindows(pid: pid, app: app)
+        guard let chosen = windowID.map({ id in windows.first { $0.window.id == id } }) ?? front(windows, app) else { return nil }
+        return (chosen.window, chosen.sure ? findSecureField(chosen.handle) : .unsure, pictureWindows(chosen.window.id))
+    }
+
     private static func pictureWindows(_ id: Int) -> [Int] { joined(id, screenWindows())?.ids ?? [id] }
 
     private static func joined(_ id: Int, _ windows: [ScreenWindow]) -> (window: ScreenWindow, ids: [Int])? {
