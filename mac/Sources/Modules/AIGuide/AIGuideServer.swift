@@ -123,7 +123,7 @@ private struct AIGuideHandler: MCPToolHandler {
     private static let region: [String: Any] = ["type": "array", "items": ["type": "number"], "minItems": 4, "maxItems": 4,
         "description": "[x, y, width, height] in points from the window's top-left corner. Only recognize the text in this part of the picture and return only that, not the elements. Fast. After an action it waits until the part stops moving. Use it whenever you repeat steps in a game or chart."]
     private static let grid: [String: Any] = ["type": "array", "items": ["type": "integer"], "minItems": 2, "maxItems": 2,
-        "description": "[columns, rows], with read_region: return one value per cell. Set the region to the outer edge of the board. Empty and unreadable cells are marked."]
+        "description": "[columns, rows], with read_region: return one value per cell. Set the region to the outer edge of the board; a few points off is fine. Empty and unreadable cells are marked."]
 
     private static let element: [String: Any] = ["type": "string", "description": "Element id from the latest list, e.g. s3e12."]
 

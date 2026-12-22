@@ -94,22 +94,7 @@ extension AIGuideService {
             guard let pieces = pictureLines(image, size: size, origin: CGPoint(x: left, y: top)) else { return nil }
             return pieces.isEmpty ? "No text recognized." : pieces.joined(separator: "\n")
         }
-        // 格子图小，整块按原来的清晰度认一次最准（放大、转黑白反而会错，2026-12-21 实测）。
-        guard let pieces = TextRecognizer.pieces(image, languages: languages, columns: 1, rows: 1) else { return nil }
-        let found = grid.place(pieces.map { ($0.text, $0.box) })
-        let pixels = GuideCapture.pixels(image)
-        let cells = found.enumerated().map { index, text -> String in
-            if let text { return GuideText.oneLine(text, limit: 40).replacingOccurrences(of: "|", with: "/") }
-            let cell = grid.cell(index)
-            // 往里收一点：格子之间的缝不算。
-            let area = CGRect(x: cell.minX * CGFloat(image.width), y: cell.minY * CGFloat(image.height),
-                              width: cell.width * CGFloat(image.width), height: cell.height * CGFloat(image.height))
-            let inner = area.insetBy(dx: area.width * 0.14, dy: area.height * 0.14).integral
-            guard GuideInk.hasInk(pixels, width: image.width, area: inner) else { return GuideRegion.Grid.empty }
-            let alone = image.cropping(to: inner).flatMap { TextRecognizer.pieces($0, languages: languages, columns: 1, rows: 1) } ?? []
-            let text = alone.map(\.text).joined(separator: " ")
-            return text.isEmpty ? GuideRegion.Grid.unreadable : GuideText.oneLine(text, limit: 40).replacingOccurrences(of: "|", with: "/")
-        }
+        guard let cells = GuideGridReader.read(image, grid: grid, languages: languages) else { return nil }
         return "\(grid.columns) columns x \(grid.rows) rows; \".\" = empty, \"?\" = something is there but could not be read:\n" + grid.text(cells)
     }
 }

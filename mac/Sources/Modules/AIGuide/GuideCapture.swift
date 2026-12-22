@@ -35,8 +35,6 @@ enum GuideCapture {
         return whole.image.cropping(to: CGRect(x: part.minX * scale, y: part.minY * scale, width: part.width * scale, height: part.height * scale).integral) ?? image
     }
 
-    static func pixels(_ image: CGImage) -> [UInt8] { pixels(image, width: image.width, height: image.height) ?? [] }
-
     /// 缩小了的样子，用来看画面有没有变。
     static func fingerprint(_ image: CGImage) -> [UInt8] { pixels(image, width: 128, height: 128) ?? [] }
 

@@ -223,7 +223,9 @@ final class AIGuideService: ObservableObject {
             switch await watchRegion(region, pid: app.processIdentifier, window: arguments.window, remember: false) {
             case .failure(let error): return .error(error.message)
             case .success(let watch):
-                let text = await readRegion(watch, settle: false)
+                let pid = app.processIdentifier
+                let isLoading = await Self.touching(pid) { WindowReader.page(pid: pid)?.isLoading } == true
+                let text = await readRegion(watch, settle: false) + (isLoading ? "\nThe page is still loading, so this may be incomplete. Look again in a moment." : "")
                 return isActive(client) && mayLook(client, bundleID) ? .text(text) : Self.inactive
             }
         }

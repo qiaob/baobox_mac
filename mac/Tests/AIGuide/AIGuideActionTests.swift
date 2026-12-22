@@ -156,10 +156,14 @@ final class AIGuideActionTests: XCTestCase {
     func testInk() {
         var pixels = [UInt8](repeating: 200, count: 20 * 20 * 4)
         let all = CGRect(x: 0, y: 0, width: 20, height: 20)
-        XCTAssertFalse(GuideInk.hasInk(pixels, width: 20, area: all))
+        XCTAssertNil(GuideInk.bounds(pixels, width: 20, area: all))
         for x in 5..<15 { pixels[(10 * 20 + x) * 4] = 40 }
-        XCTAssertTrue(GuideInk.hasInk(pixels, width: 20, area: all))
-        XCTAssertFalse(GuideInk.hasInk(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 20, height: 8)))
-        XCTAssertFalse(GuideInk.hasInk(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 40, height: 40)))
+        XCTAssertEqual(GuideInk.bounds(pixels, width: 20, area: all), CGRect(x: 5, y: 10, width: 10, height: 1))
+        XCTAssertNil(GuideInk.bounds(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 20, height: 8)))
+        XCTAssertNil(GuideInk.bounds(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 40, height: 40)))
+        // 中间的横线是内容，不动；左边混进来的缝去掉。
+        XCTAssertEqual(GuideInk.trimmed(pixels, width: 20, area: all), all)
+        for y in 0..<20 { pixels[(y * 20 + 1) * 4] = 40 }
+        XCTAssertEqual(GuideInk.trimmed(pixels, width: 20, area: all), CGRect(x: 3, y: 0, width: 17, height: 20))
     }
 }

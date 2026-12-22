@@ -75,28 +75,75 @@ extension GuideRegion.Grid {
     }
 }
 
-/// 一小块像素里有没有东西：离这块最常见的颜色够远的点占到一定比例。
+/// 一小块像素里有没有东西。`pixels` 是 RGBA，每行 `width` 个点；`area` 是要看的那块（像素）。
 enum GuideInk {
-    /// `pixels` 是 RGBA，每行 `width` 个点；`area` 是要看的那块（像素）。
-    static func hasInk(_ pixels: [UInt8], width: Int, area: CGRect) -> Bool {
-        let columns = Int(area.minX)..<max(Int(area.minX), Int(area.maxX)), rows = Int(area.minY)..<max(Int(area.minY), Int(area.maxY))
-        guard !columns.isEmpty, !rows.isEmpty, (rows.upperBound - 1) * width + columns.upperBound <= pixels.count / 4 else { return false }
-        var counts: [Int: Int] = [:]
-        for y in rows {
-            for x in columns {
-                let at = (y * width + x) * 4
-                counts[(Int(pixels[at]) >> 3) << 10 | (Int(pixels[at + 1]) >> 3) << 5 | Int(pixels[at + 2]) >> 3, default: 0] += 1
+    /// 有东西的范围；nil = 空的。离这块最常见的颜色够远的点占到一定比例才算。
+    static func bounds(_ pixels: [UInt8], width: Int, area: CGRect) -> CGRect? {
+        guard let map = Map(pixels, width: width, area: area) else { return nil }
+        var left = Int.max, right = -1, top = Int.max, bottom = -1, count = 0
+        for y in 0..<map.height {
+            for x in 0..<map.width where map.far[y * map.width + x] {
+                count += 1
+                left = min(left, x)
+                right = max(right, x)
+                top = min(top, y)
+                bottom = max(bottom, y)
             }
         }
-        guard let common = counts.max(by: { $0.value < $1.value })?.key else { return false }
-        let base = [(common >> 10) * 8 + 4, ((common >> 5) & 31) * 8 + 4, (common & 31) * 8 + 4]
-        var far = 0
-        for y in rows {
-            for x in columns {
-                let at = (y * width + x) * 4
-                if (0..<3).contains(where: { abs(Int(pixels[at + $0]) - base[$0]) > 24 }) { far += 1 }
-            }
+        guard count * 200 > map.width * map.height else { return nil }
+        return CGRect(x: Int(area.minX) + left, y: Int(area.minY) + top, width: right - left + 1, height: bottom - top + 1)
+    }
+
+    /// 去掉贴边混进来的格子缝、隔壁格：四边往里四分之一以内，几乎整行（列）都不是本格底色的，连同它外面的都不要。
+    static func trimmed(_ pixels: [UInt8], width: Int, area: CGRect) -> CGRect {
+        guard let map = Map(pixels, width: width, area: area) else { return area }
+        // 只看中间那段：边上有圆角、有另一个方向的缝。
+        func isLine(row y: Int) -> Bool {
+            let range = (map.width / 4)..<(map.width * 3 / 4)
+            return range.filter { map.far[y * map.width + $0] }.count * 10 > range.count * 9
         }
-        return far * 200 > columns.count * rows.count
+        func isLine(column x: Int) -> Bool {
+            let range = (map.height / 4)..<(map.height * 3 / 4)
+            return range.filter { map.far[$0 * map.width + x] }.count * 10 > range.count * 9
+        }
+        let deepX = map.width / 4, deepY = map.height / 4
+        let left = (0..<deepX).last { isLine(column: $0) }.map { $0 + 1 } ?? 0, right = (0..<deepX).last { isLine(column: map.width - 1 - $0) }.map { $0 + 1 } ?? 0
+        let top = (0..<deepY).last { isLine(row: $0) }.map { $0 + 1 } ?? 0, bottom = (0..<deepY).last { isLine(row: map.height - 1 - $0) }.map { $0 + 1 } ?? 0
+        // 切过的那边再多让一点，圆角、抗锯齿的残边也去掉。
+        func more(_ cut: Int, _ size: Int) -> Int { cut == 0 ? 0 : cut + size / 20 }
+        let x = more(left, map.width), y = more(top, map.height)
+        return CGRect(x: Int(area.minX) + x, y: Int(area.minY) + y,
+                      width: map.width - x - more(right, map.width), height: map.height - y - more(bottom, map.height))
+    }
+
+    /// 每个点是不是离底色够远。
+    private struct Map {
+        let width: Int, height: Int
+        let far: [Bool]
+
+        init?(_ pixels: [UInt8], width stride: Int, area: CGRect) {
+            let left = Int(area.minX), top = Int(area.minY)
+            width = Int(area.width)
+            height = Int(area.height)
+            guard left >= 0, top >= 0, width > 0, height > 0, left + width <= stride, (top + height) * stride * 4 <= pixels.count else { return nil }
+            var counts = [Int](repeating: 0, count: 1 << 15)
+            func at(_ x: Int, _ y: Int) -> Int { ((top + y) * stride + left + x) * 4 }
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = at(x, y)
+                    counts[Int(pixels[i] >> 3) << 10 | Int(pixels[i + 1] >> 3) << 5 | Int(pixels[i + 2] >> 3)] += 1
+                }
+            }
+            let common = counts.indices.max { counts[$0] < counts[$1] } ?? 0
+            let red = (common >> 10) * 8 + 4, green = ((common >> 5) & 31) * 8 + 4, blue = (common & 31) * 8 + 4
+            var far = [Bool](repeating: false, count: width * height)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = at(x, y)
+                    far[y * width + x] = abs(Int(pixels[i]) - red) > 24 || abs(Int(pixels[i + 1]) - green) > 24 || abs(Int(pixels[i + 2]) - blue) > 24
+                }
+            }
+            self.far = far
+        }
     }
 }
