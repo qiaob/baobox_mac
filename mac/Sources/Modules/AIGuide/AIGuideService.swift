@@ -16,6 +16,8 @@ final class AIGuideService: ObservableObject {
     /// 「允许这一次」→ 到什么时候为止。动作做成、或中间做过别的动作就清掉。
     var approvals: [String: Date] = [:]
     var usedApproval = false
+    /// 正在做 `run_steps`：每一步做完不读整扇窗。
+    var isRunningSteps = false
     /// 正在做动作的客户端；一次只做一个。
     var actingClient: String?
     /// 用户每叫停一次加一：进行中的动作发现变了就不再往下做。
@@ -93,7 +95,7 @@ final class AIGuideService: ObservableObject {
             } catch {
                 return .error("invalid arguments")
             }
-        case "click", "type", "press", "scroll", "open_app": return await act(name, arguments, client: client)
+        case "click", "type", "press", "scroll", "open_app", "run_steps": return await act(name, arguments, client: client)
         case "clear":
             GuideOverlay.shared.clear()
             return .text("cleared")
@@ -440,6 +442,14 @@ final class AIGuideService: ObservableObject {
     /// 这个 AI 最近读的那扇窗。
     func lastRead(pid: pid_t, client: String) -> Int? {
         snapshots.last { $0.client == client && $0.pid == pid }?.windowID
+    }
+
+    func latestSnapshot(pid: pid_t, client: String) -> Snapshot? { snapshots.last { $0.client == client && $0.pid == pid } }
+
+    /// 一串步骤里读了很多遍，AI 都没见过：做完把它见过的放回来。
+    var snapshotState: [Snapshot] { snapshots }
+    func restoreSnapshots(_ known: [Snapshot], client: String) {
+        snapshots = known.filter { $0.client == client } + snapshots.filter { $0.client != client }
     }
 
     /// 按窗口号找：读过的才算。

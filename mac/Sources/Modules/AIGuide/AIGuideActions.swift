@@ -54,6 +54,7 @@ extension AIGuideService {
             case "click": return try await click(ClickArguments(raw), client, generation)
             case "type": return try await type(TypeArguments(raw), client, generation)
             case "press": return try await press(PressArguments(raw), client, generation)
+            case "run_steps": return try await runSteps(raw, client, generation)
             case "scroll": return try await scroll(ScrollArguments(raw), client, generation)
             default: return try await openApp(raw, client, generation)
             }
@@ -68,7 +69,7 @@ extension AIGuideService {
 
     // MARK: - 五个工具
 
-    private func click(_ arguments: ClickArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
+    func click(_ arguments: ClickArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
         switch arguments.target {
         case .spot(let window, let point): return try await clickSpot(window, point, arguments, client, generation)
         case .element(let id): return try await clickElement(id, arguments, client, generation)
@@ -130,7 +131,7 @@ extension AIGuideService {
         return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right, watch: watch)
     }
 
-    private func type(_ arguments: TypeArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
+    func type(_ arguments: TypeArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
         let label = arguments.enter ? L("aiguide.log.typeEnter \(arguments.text.count)") : L("aiguide.log.type \(arguments.text.count)")
         /// 打完要按回车的，和 `press` 按回车同一个规矩；先问再打。
         func checkEnter(_ subject: Subject) async throws {
@@ -251,7 +252,7 @@ extension AIGuideService {
         }
     }
 
-    private func press(_ arguments: PressArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
+    func press(_ arguments: PressArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
         let subject = try appSubject(arguments.app, window: arguments.window)
         try await permit(subject, client, generation)
         let pid = subject.pid
@@ -401,6 +402,18 @@ extension AIGuideService {
         let apps = LauncherAppProvider.buildIndex(directories: LauncherAppProvider.defaultDirectories, excludingBundleID: Bundle.main.bundleIdentifier)
             .map { (url: URL(fileURLWithPath: $0.path), title: $0.title.lowercased()) }
         return apps.first { $0.title == key || $0.url.deletingPathExtension().lastPathComponent.lowercased() == key }?.url
+    }
+
+    // MARK: - 给 run_steps 用
+
+    func permitSteps(_ app: NSRunningApplication, bundleID: String, _ client: String, _ generation: Int) async throws {
+        try await permit(Subject(pid: app.processIdentifier, bundleID: bundleID, app: Self.name(of: app), windowID: nil, item: nil, icon: app.icon), client, generation)
+    }
+
+    func stillRunning(_ client: String, _ generation: Int) throws { try stillGoing(client, generation) }
+
+    static func message(of error: Error) -> String {
+        (error as? Stop)?.message ?? (error as? GuideArgumentError)?.message ?? "it failed"
     }
 
     // MARK: - 动手之前
@@ -698,6 +711,8 @@ extension AIGuideService {
             // 点了链接、按了回车：等网页加载完再读。
             note = try await waitForPage(subject, leaving: leaving, client, generation)
             try stillGoing(client, generation)
+            // 一串步骤的中间不用整扇读回去，最后一起说。
+            if isRunningSteps { return .text(outcome + (note.map { ". " + $0 } ?? "")) }
         } catch {
             return .error("\(outcome), but then: \((error as? Stop)?.message ?? "stopped")")
         }

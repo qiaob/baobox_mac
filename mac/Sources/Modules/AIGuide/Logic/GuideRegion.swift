@@ -90,7 +90,9 @@ enum GuideInk {
                 bottom = max(bottom, y)
             }
         }
-        guard count * 200 > map.width * map.height else { return nil }
+        // 一小点东西：贴着边的是没切干净的缝，不贴边的是字（表格里的「-」）。
+        let touches = left == 0 || top == 0 || right == map.width - 1 || bottom == map.height - 1
+        guard count * 200 > map.width * map.height || (count >= 6 && !touches) else { return nil }
         return CGRect(x: Int(area.minX) + left, y: Int(area.minY) + top, width: right - left + 1, height: bottom - top + 1)
     }
 

@@ -160,10 +160,60 @@ final class AIGuideActionTests: XCTestCase {
         for x in 5..<15 { pixels[(10 * 20 + x) * 4] = 40 }
         XCTAssertEqual(GuideInk.bounds(pixels, width: 20, area: all), CGRect(x: 5, y: 10, width: 10, height: 1))
         XCTAssertNil(GuideInk.bounds(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 20, height: 8)))
+        // 大格子里的一小横也是东西；贴着边的不是。
+        var dash = [UInt8](repeating: 200, count: 200 * 200 * 4)
+        for x in 20..<30 { dash[(100 * 200 + x) * 4] = 40 }
+        XCTAssertNotNil(GuideInk.bounds(dash, width: 200, area: CGRect(x: 0, y: 0, width: 200, height: 200)))
+        XCTAssertNil(GuideInk.bounds(dash, width: 200, area: CGRect(x: 25, y: 0, width: 170, height: 200)))
         XCTAssertNil(GuideInk.bounds(pixels, width: 20, area: CGRect(x: 0, y: 0, width: 40, height: 40)))
         // 中间的横线是内容，不动；左边混进来的缝去掉。
         XCTAssertEqual(GuideInk.trimmed(pixels, width: 20, area: all), all)
         for y in 0..<20 { pixels[(y * 20 + 1) * 4] = 40 }
         XCTAssertEqual(GuideInk.trimmed(pixels, width: 20, area: all), CGRect(x: 3, y: 0, width: 17, height: 20))
+    }
+
+    func testStepArguments() throws {
+        let steps = try GuideStep.parse([["do": "type", "name": "姓名", "text": "张三"], ["do": "type", "text": "x"], ["do": "check", "name": "同意", "on": false],
+                                         ["do": "wait", "text": "好", "seconds": 99], ["do": "click", "element": "s3e4"]])
+        XCTAssertEqual(steps[0].action, .type(.init(which: .name("姓名")), text: "张三", replace: true, enter: false))
+        XCTAssertEqual(steps[1].action, .type(nil, text: "x", replace: false, enter: false))
+        XCTAssertEqual(steps[2].action, .check(.init(which: .name("同意")), on: false))
+        XCTAssertEqual(steps[3].action, .wait(text: "好", gone: false, seconds: 30))
+        XCTAssertEqual(steps[4].action, .click(.init(which: .id(GuideElementID(snapshot: 3, index: 4)))))
+        for bad in [[:], ["do": "fly"], ["do": "click"], ["do": "choose", "name": "a"], ["do": "type", "name": "a"], ["do": "press", "keys": "nokey+x"],
+                    ["do": "click", "name": "a", "nth": 0]] as [[String: Any]] {
+            XCTAssertThrowsError(try GuideStep.parse([["do": "press", "keys": "tab"], bad])) { XCTAssertTrue(($0 as? GuideArgumentError)?.message.contains("Step 2") == true) }
+        }
+        XCTAssertThrowsError(try GuideStep.parse([]))
+        XCTAssertThrowsError(try GuideStep.parse(Array(repeating: ["do": "press", "keys": "tab"], count: 31)))
+    }
+
+    func testFinder() {
+        func element(_ role: String, _ name: String?, _ x: CGFloat = 0, _ y: CGFloat = 0, _ place: GuideElement.Place = .window) -> GuideElement {
+            GuideElement(role: role, name: name, value: nil, frameCG: CGRect(x: x, y: y, width: 80, height: 20), place: place)
+        }
+        func find(_ name: String, _ want: GuideFinder.Want = .any, role: String? = nil, nth: Int? = nil, in elements: [GuideElement?]) -> GuideFinder.Found {
+            GuideFinder.find(.init(which: .name(name), role: role, nth: nth), want: want, in: elements)
+        }
+        // 完全一样的优先于包含；按钮优先于同名的字；看得见的优先。
+        XCTAssertEqual(find("保存", in: [element("AXButton", "保存并关闭"), nil, element("AXButton", "保存")]), .one(2))
+        XCTAssertEqual(find("save", in: [element("AXStaticText", "Save"), element("AXButton", "Save…")]), .one(1))
+        XCTAssertEqual(find("Next", in: [element("AXButton", "Next", 0, 0, .offscreen), element("AXButton", "Next")]), .one(1))
+        // 分不出就不猜。
+        let two = [element("AXButton", "删除"), element("AXButton", "删除", 0, 50), element("AXLink", "删除")]
+        XCTAssertEqual(find("删除", in: two), .several([0, 1, 2]))
+        XCTAssertEqual(find("删除", nth: 2, in: two), .one(1))
+        XCTAssertEqual(find("删除", nth: 9, in: two), .none)
+        XCTAssertEqual(find("删除", role: "link", in: two), .one(2))
+        XCTAssertEqual(find("下一步", in: [element("AXGroup", "下一步"), element("AXButton", "下一步")]), .one(1))
+        // 打开的菜单里的选项优先；下拉框自己不算选项。
+        XCTAssertEqual(find("上海", .option, in: [element("AXPopUpButton", "上海"), element("AXStaticText", "上海"), element("AXMenuItem", "上海", 0, 0, .openMenu)]), .one(2))
+        // 没名字的输入框按旁边的字认：先右边，再下面；有自己名字的不抢。
+        let form = [element("AXStaticText", "姓名：*"), element("AXTextField", nil, 100, 0), element("AXTextField", nil, 0, 25),
+                    element("AXStaticText", "备注", 0, 60), element("AXTextArea", nil, 0, 85), element("AXTextField", "电话", 100, 60)]
+        XCTAssertEqual(find("姓名", .field, in: form), .one(1))
+        XCTAssertEqual(find("备注", .field, in: form), .one(4))
+        XCTAssertEqual(find("地址", .field, in: form), .none)
+        XCTAssertEqual(find("同意", .toggle, in: [element("AXStaticText", "同意", 90, 0), element("AXCheckBox", nil, 0, 0)]), .one(1))
     }
 }

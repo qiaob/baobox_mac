@@ -246,7 +246,7 @@ enum WindowReader {
             // 先占住位置，保证父在前子在后（名字可能要等子树走完才知道）。
             let slot = items.count
             var texts: [String] = []
-            for child in children(of: node, handle, depth: depth, inWeb: inWeb) {
+            for child in children(of: node, handle, depth: depth, inWeb: inWeb, clip: clip) {
                 let found = visit(child, depth: depth + 1, clip: clip, inMenu: inMenu, inWeb: inWeb,
                                   // 能点的行、区域里可能装着一大片（Slack 的分组标题里是整组频道）：只有按钮、链接这类才把里面的字收走，
                                   // 别的只略过它名字里已经有的。
@@ -284,10 +284,12 @@ enum WindowReader {
         }
 
         /// 往下读哪些。长列表只读露出来的行（几千封邮件读不完，也不该都交出去）；窗口里先读工具栏，免得名额被列表用光。
-        private mutating func children(of node: Node, _ handle: AXUIElement, depth: Int, inWeb: Bool) -> [AXUIElement] {
+        private mutating func children(of node: Node, _ handle: AXUIElement, depth: Int, inWeb: Bool, clip: CGRect) -> [AXUIElement] {
             if !inWeb, query.isEmpty, ["AXTable", "AXOutline", "AXList"].contains(node.role), node.children.count > 20 {
                 var visible = WindowReader.elements(WindowReader.copy(handle, kAXVisibleRowsAttribute))
                 if visible.isEmpty { visible = WindowReader.elements(WindowReader.copy(handle, kAXVisibleChildrenAttribute)) }
+                // 选文件窗口的分栏不报哪些露在外面：自己按位置看。
+                if visible.isEmpty { visible = node.children.filter { Node($0)?.frame.map(clip.intersects) ?? true } }
                 if !visible.isEmpty, visible.count < node.children.count {
                     hiddenRows += node.children.count - visible.count
                     return (WindowReader.element(WindowReader.copy(handle, kAXHeaderAttribute)).map { [$0] } ?? []) + visible

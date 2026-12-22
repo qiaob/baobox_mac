@@ -99,8 +99,8 @@ private struct AIGuideHandler: MCPToolHandler {
 
     private static var actingInstructions: String {
         """
-        Baobox lets you read and operate apps on the user's Mac. Work one step at a time: open_app or look → click, type, press or scroll → \
-        each action returns what changed in the window as text, or a full new list when a lot changed. That text is how you confirm a step: do not \
+        Baobox lets you read and operate apps on the user's Mac. Start with open_app or look, then click, type, press or scroll. When you already know several \
+        steps, such as a whole form, send them together with run_steps: it is much faster. Each action returns what changed in the window as text, or a full new list when a lot changed. That text is how you confirm a step: do not \
         take screenshots to check your work, they are slow. Ids stay valid until they are listed as gone. For pictures, games or charts, use look with \
         read_picture, which returns the recognized text with positions; when you repeat steps there, give press or click read_region (and read_grid \
         for a board) so that each step returns the new state at once. The user sees a ring before each action and can \
@@ -167,6 +167,30 @@ private struct AIGuideHandler: MCPToolHandler {
                 "window": ["type": "integer", "description": "The window the keys must go to; it is brought to the front. Default: the app's front window, if you have read it."],
                 "read_region": region, "read_grid": grid,
             ], "required": ["app", "keys"]],
+        ],
+        [
+            "name": "run_steps",
+            "description": "Do several steps in one call. Much faster than one call per step: use it whenever you already know the next steps, such as filling in a form. Elements are found by name, as shown by look; a step waits up to 5 seconds for its element. It stops at the first step that does not work and reports what was done, then returns what changed in the window. Leave out steps that depend on something you have not seen yet.",
+            "inputSchema": ["type": "object", "properties": [
+                "app": ["type": "string", "description": "App name or bundle id. It must be open."],
+                "window": ["type": "integer", "description": "The window for the first step. Default: the app's front window."],
+                "steps": ["type": "array", "minItems": 1, "maxItems": GuideStep.maxCount, "items": ["type": "object", "properties": [
+                    "do": ["type": "string", "enum": ["click", "type", "check", "choose", "press", "wait"],
+                           "description": "click: name. type: name and text (no name: at the cursor). check: name of a checkbox or radio button, on=false to uncheck. choose: name of a popup, and option. press: keys. wait: until text is shown, gone=true until it is not."],
+                    "name": ["type": "string", "description": "Name of the element, or the label next to it."],
+                    "element": ["type": "string", "description": "Instead of name: an id from look."],
+                    "role": ["type": "string", "description": "Only when several elements have the name: button, link, field, text, ..."],
+                    "nth": ["type": "integer", "description": "Only when several elements have the name: which one, from 1."],
+                    "text": ["type": "string"],
+                    "replace": ["type": "boolean", "description": "type: replace the content. Default true when a field is named."],
+                    "enter": ["type": "boolean", "description": "type: press return afterwards. Default false."],
+                    "on": ["type": "boolean", "description": "check: default true."],
+                    "option": ["type": "string"],
+                    "keys": ["type": "string"],
+                    "gone": ["type": "boolean"],
+                    "seconds": ["type": "number", "description": "wait: default 10, at most 30."],
+                ], "required": ["do"]]],
+            ], "required": ["app", "steps"]],
         ],
         [
             "name": "scroll",

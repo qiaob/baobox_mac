@@ -27,6 +27,7 @@ view, it asks you to scroll back.
 In Settings → Computer Use, or in the menu, turn on **Let AI click and type** (off by default) and restart the AI's session. It can then
 click, type, press keys, scroll and open apps for you.
 
+- It can do several steps in one go, such as filling in a form, and stops at the first one that does not work
 - The first time for each app you are asked: **Don't Allow / Allow for 1 Hour / Always Allow**; you can remove it in settings
 - Anything hard to undo (delete, send, pay, publish) is asked every time. This goes by the button's name, so it can miss some
 - It circles the target before each action, and a bar at the top of the screen shows that it is working
