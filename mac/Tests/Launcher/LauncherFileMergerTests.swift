@@ -278,7 +278,8 @@ final class LauncherFileMergerTests: XCTestCase {
         let spotlight = FakeFileSearch(delay: 0, hits: [LauncherFileHit(path: "/u/abc.txt")])
         let memory = FakeFileSearch(delay: 0, hits: [])
         let merged = LauncherMergedFileSearch(sources: [
-            .init(name: "spotlight", origin: .spotlight, backend: spotlight, delay: 0.15),
+            // 留宽一点：CI 的机器一卡，下面 0.03 秒的停顿能拖过 0.15 秒，前一次就真的去查了。
+            .init(name: "spotlight", origin: .spotlight, backend: spotlight, delay: 1),
             .init(name: "scanned", origin: .scanned, backend: memory),
         ])
         let collected = BatchCollector()
