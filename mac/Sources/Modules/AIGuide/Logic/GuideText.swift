@@ -21,15 +21,9 @@ enum GuideText {
         return joined.count <= limit ? joined : String(joined.prefix(limit - 1)) + "…"
     }
 
-    /// 比较前后两次窗口标题用。副标题跟在「 – 」后面，来了新邮件，里面的封数自己会变（「收件箱 – 12 封未读」），不算。
-    /// 别的数都算：日期、页码、订单号变了，就是换了东西。
-    static func steadyTitle(_ title: String) -> String {
-        guard let dash = title.range(of: " – ", options: .backwards) else { return title }
-        return title[..<dash.upperBound] + title[dash.upperBound...].replacingOccurrences(of: mailCount, with: "#", options: [.regularExpression, .caseInsensitive])
-    }
-
-    /// 「第 3 封」是哪一封，不是有几封。
-    private static let mailCount = "(?<![0-9,第])(?<!第 )[0-9][0-9,]*\\s?(封|[条则个條則個]?(未读|未讀|新消息|新邮件)|unread( (messages?|emails?))?\\b|(new )?(messages?|emails?)\\b)"
+    /// 比较前后两次窗口标题用：只比字。数和符号自己会变（未读数、倒计时、转圈的点），一起比就会一直重问、永远做不成。
+    /// 用户自己翻到「第 4 页」的，点过鼠标、按过键，许可本来就作废了（`GuideApproval`）。
+    static func steadyTitle(_ title: String) -> String { title.filter(\.isLetter) }
 
     struct Snapshot {
         var id: Int

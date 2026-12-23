@@ -356,20 +356,44 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertFalse(isKept([], []))
     }
 
-    /// 邮件数写在副标题里：等用户回答的工夫来了新邮件，不算换了地方。别的数变了就是换了东西。
-    func testWindowTitleWithACount() {
-        for (a, b) in [("收件箱 – 12 封未读", "收件箱 – 1,011 封未读"), ("收件箱 – 12 封邮件，3 封未读", "收件箱 – 13 封邮件，4 封未读"), ("工作群 – 9 条未读", "工作群 – 10 条未读"),
-                       ("Inbox – 1 unread message", "Inbox – 2 unread messages"), ("Inbox – 1 Message, 1 Unread", "Inbox – 12 Messages, 3 Unread")] {
+    /// 「允许这一次」什么时候还算数：两分钟内、同一条打开菜单的路、用户答完没在这个 App 里动过手。
+    func testAnApprovalInHand() {
+        let at = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let approval = GuideApproval(client: "a", pid: 7, path: ["更多"], at: at)
+        func isValid(_ path: [String]? = ["更多"], press: TimeInterval? = nil, after: TimeInterval = 60) -> Bool {
+            approval.isValid(path: path, lastPress: press.map(at.addingTimeInterval), now: at.addingTimeInterval(after))
+        }
+        XCTAssertTrue(isValid())
+        XCTAssertTrue(isValid(after: 119))
+        XCTAssertFalse(isValid(after: 120))
+        // 答之前按的不算，答之后按的才算。
+        XCTAssertTrue(isValid(press: -5))
+        XCTAssertFalse(isValid(press: 0.5))
+        // 换了别的菜单、不是我们点开的菜单。
+        XCTAssertFalse(isValid(["文件"]))
+        XCTAssertFalse(isValid([]))
+        XCTAssertFalse(isValid(nil))
+        XCTAssertFalse(GuideApproval(client: "a", pid: 7, path: [], at: at).isValid(path: nil, lastPress: nil, now: at))
+
+        // 又做成了一个动作。
+        XCTAssertTrue(approval.survives(clicks: ["更多"], client: "a", pid: 7))
+        XCTAssertFalse(approval.survives(clicks: ["下一条"], client: "a", pid: 7))
+        XCTAssertFalse(approval.survives(clicks: [], client: "a", pid: 7))
+        // 自己去别的 App 里做了事，或者别的 AI 动了同一个 App：作废。别的 AI 在别的 App 里做的不相干。
+        XCTAssertFalse(approval.survives(clicks: ["下一条"], client: "a", pid: 8))
+        XCTAssertFalse(approval.survives(clicks: ["下一条"], client: "b", pid: 7))
+        XCTAssertTrue(approval.survives(clicks: ["下一条"], client: "b", pid: 8))
+    }
+
+    /// 数和符号自己会变，只比字；字变了就是换了地方。
+    func testWindowTitleThatKeepsChanging() {
+        for (a, b) in [("收件箱 – 12 封未读", "收件箱 – 1,011 封未读"), ("收件箱 – 12 封邮件，3 封未读", "收件箱 – 13 封邮件，4 封未读"), ("微信 (3)", "微信"),
+                       ("专注 24:59", "专注 24:58"), ("⠋ 编译", "⠙ 编译"), ("● 草稿", "草稿"), ("Inbox – 2 unread", "Inbox – 12 unread")] {
             XCTAssertEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b))
         }
-        for (a, b) in [("收件箱 – 12 封未读", "草稿 – 12 封未读"), ("收件箱 – 谷歌", "收件箱 – 苹果"), ("信 – 3 封 – 归档", "信 – 4 封 – 归档"), ("2025", "2026"), ("3 封", "4 封"),
-                       ("日记 – 2025-12-01", "日记 – 2025-12-02"), ("日记 – 2025年12月1日", "日记 – 2025年12月2日"), ("Diary – Dec 1, 2025", "Diary – Dec 2, 2025"),
-                       ("合同.pdf – 第 1 页（共 10 页）", "合同.pdf – 第 7 页（共 10 页）"), ("订单 – 编号 1001", "订单 – 编号 1002"), ("Order – #A1023", "Order – #A1024"),
-                       ("收件箱 – 第 3 封，共 12 封", "收件箱 – 第 4 封，共 12 封"), ("收件箱 – 第13封", "收件箱 – 第14封"), ("Inbox – 3 of 12 messages", "Inbox – 4 of 12 messages"),
-                       ("Plan – 2 newsletters", "Plan – 3 newsletters")] {
+        for (a, b) in [("收件箱 – 12 封未读", "草稿 – 12 封未读"), ("收件箱 – 谷歌", "收件箱 – 苹果"), ("Inbox", "Outbox"), ("资料", "资料 – 已锁定"), ("下载", "")] {
             XCTAssertNotEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b), a)
         }
-        XCTAssertEqual(GuideText.steadyTitle("下载"), "下载")
     }
 
     /// 右键点文件只会弹出菜单，文件名里有「付款」也不用问；按钮、菜单项用右键也可能触发。

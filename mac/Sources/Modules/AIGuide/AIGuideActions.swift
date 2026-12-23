@@ -57,18 +57,8 @@ extension AIGuideService {
         var note = ""
         /// 绑住许可，换了就得重新问；不写进弹窗的也绑。
         var key = "unknown"
-        var isKnown = false
         /// 点了哪几下才看得到这一项。nil = 不是我们点开的，许可不留到下一次。
         var path: [String]?
-    }
-
-    /// 用户允许了、还没做成的那一下。
-    struct Approval {
-        let at = Date()
-        /// 菜单里的那一项才有，见 `MenuTarget`。
-        let path: [String]
-        /// 绑住了动的是谁（⌘⌫ 选中的那几项、菜单管的那一项）。绑不住的见 `dropStaleApprovals`。
-        let isKnown: Bool
     }
 
     private struct Stop: Error { let message: String }
@@ -81,7 +71,7 @@ extension AIGuideService {
         guard Permissions.hasAccessibility else { return .error("Baobox has no \(Permissions.accessibilityName) permission.") }
         guard actingClient == nil else { return .error("Another action is still running. Do one action at a time.") }
         actingClient = client
-        usedApproval = false
+        usedApproval = nil
         defer {
             actingClient = nil
             GuideSession.shared.hideRing()
@@ -217,16 +207,7 @@ extension AIGuideService {
         let who = menu.isRight || !menu.isSure ? clicked : chosen
         let isNamed = menu.isSure && entry.level == 1 && GuideActionPolicy.actsOnSelection(menuItem: entry.name ?? "")
         return MenuTarget(note: isNamed ? who.map(Self.note) ?? "" : "", key: "\(clicked?.key ?? "") \(chosen?.key ?? "")",
-                          isKnown: who != nil, path: Array(menu.path.prefix(entry.level)))
-    }
-
-    /// 用户答完又在这个 App 里点过、按过键，可能自己换了一条：没绑住动的是谁的许可都不算了，重新问。
-    /// 回到别的 App 里打字（告诉 AI「好了」）不算，所以要在把这个 App 调到最前面之前看。
-    /// 从最近一次回答、最近一次打开菜单算起：点「允许」的那一下、我们自己点的都不算。
-    private func dropStaleApprovals(_ pid: pid_t) {
-        guard let answered = approvals.values.map(\.at).max(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              GuideSession.userPressed(since: max(answered, menuOrigin?.openedAt ?? answered)) else { return }
-        approvals = approvals.filter(\.value.isKnown)
+                          path: Array(menu.path.prefix(entry.level)))
     }
 
     /// 写在动作后面：「（选中的是「资料01.txt」、「资料02.txt」等 5 项）」。
@@ -413,7 +394,7 @@ extension AIGuideService {
                 GuideInput.mouse(.leftMouseDragged, at: start)
             }
             GuideInput.mouse(.leftMouseUp, at: start)
-            approvals = [:]
+            dropApprovals(subject, client)
             throw Self.stop("Let go early, back where it started. Look before you try again. \(Self.message(of: error))")
         }
         GuideInput.mouse(.leftMouseUp, at: end ?? start)
@@ -490,7 +471,7 @@ extension AIGuideService {
             } catch let stop as Stop {
                 // 字已经进去了，得说清楚：再打一遍就成了两份。
                 record(L("aiguide.log.type \(arguments.text.count)"), subject, client)
-                approvals = [:]
+                dropApprovals(subject, client)
                 let reason = stop.message.replacingOccurrences(of: ", so nothing was done. Try again in a moment", with: "")
                 throw Self.stop("The text was entered, but return was not pressed. Do not type it again: look, then press return. Reason: \(reason)")
             }
@@ -593,7 +574,7 @@ extension AIGuideService {
         }
         // 要问的先问完再开始按：按到一半停下来问，重来时前面的键会重复。
         if arguments.keys.contains(where: { GuideActionPolicy.press($0, inPassword: false, bundleID: subject.bundleID) == .confirm }) {
-            try await check(.confirm, label, subject, client, generation, place: asked.chosen?.key ?? "", isKnown: asked.chosen != nil)
+            try await check(.confirm, label, subject, client, generation, place: asked.chosen?.key ?? "")
         }
         try await bringForward(subject, client, generation)
         try await checkFrontWindow(subject, client)
@@ -639,7 +620,7 @@ extension AIGuideService {
         } catch let stop as Stop where !pressed.isEmpty {
             let done = pressed.joined(separator: " ")
             record(L("aiguide.log.press \(done)"), subject, client)
-            approvals = [:]
+            dropApprovals(subject, client)
             throw Self.stop("Only pressed: \(done). The rest was not pressed. \(stop.message)")
         }
         return await finish("pressed \(all)", label, subject, client, generation, leaving: leaving, watch: watch)
@@ -813,7 +794,6 @@ extension AIGuideService {
     /// 这个 App 能不能操作：不许的直接拒绝，没问过的问用户。
     private func permit(_ subject: Subject, _ client: String, _ generation: Int) async throws {
         let pid = subject.pid
-        dropStaleApprovals(pid)
         if pid != 0 { try await checkPage(subject) }
         try stillGoing(client, generation)
         guard grants.decision(client: client, bundleID: subject.bundleID) != .denied else {
@@ -861,9 +841,9 @@ extension AIGuideService {
     }
 
     /// 撤不回来的动作当场问一次。「允许」留两分钟：答晚了、或同意之后没做成，同样的动作再来时不用再问。
-    /// `isKnown`：`place` 里写着动的是谁。`menu`：点的是菜单里的一项。
+    /// `menu`：点的是菜单里的一项。
     private func check(_ verdict: GuideActionPolicy.Verdict, _ label: String, _ subject: Subject, _ client: String, _ generation: Int,
-                       place extra: String = "", isKnown: Bool = false, menu: MenuTarget? = nil) async throws {
+                       place extra: String = "", menu: MenuTarget? = nil) async throws {
         switch verdict {
         case .allowed: return
         case .forbidden(let reason): throw Self.stop(reason)
@@ -877,14 +857,18 @@ extension AIGuideService {
         let key = ["confirm", client, subject.bundleID, label, place].joined(separator: "\u{1F}")
         // 读标题的工夫用户可能叫停了：别再弹出来问。
         try stillGoing(client, generation)
-        usedApproval = true
-        if let given = approvals[key], Date().timeIntervalSince(given.at) < 120, given.path == path { return }
+        if let given = approvals[key], given.isValid(path: path, lastPress: GuideSession.shared.lastPress(in: given.pid)) {
+            usedApproval = min(usedApproval ?? given.at, given.at)
+            return
+        }
         let answer = await GuideConsentPanel.shared.ask(.confirm(app: subject.app, action: label), client: client, icon: subject.icon, key: key) { [weak self] answer in
-            if answer == .once, let path { self?.approvals[key] = Approval(path: path, isKnown: menu?.isKnown ?? isKnown) }
+            guard answer == .once else { return }
+            GuideSession.shared.listen(for: GuideApproval.lifetime)
+            if let path { self?.approvals[key] = GuideApproval(client: client, pid: pid, path: path, at: Date()) }
         }
         try stillGoing(client, generation)
         switch answer {
-        case .once?: return
+        case .once?: usedApproval = usedApproval ?? Date()
         case nil: throw Self.stop("waiting_for_permission: the user has not answered yet. Tell them Baobox is asking, then call this again.")
         default: throw Self.stop("The user declined this action. Ask them what to do instead.")
         }
@@ -998,6 +982,10 @@ extension AIGuideService {
         try stillGoing(client, generation)
         guard actionGrants.decision(client: client, bundleID: subject.bundleID) == .allowed else { throw Self.stop("You may no longer operate \(subject.app).") }
         guard !ScreenLock.isLocked, !GuideConsentPanel.shared.isAsking else { throw Self.stop("The screen is locked or Baobox is asking the user something. Try again later.") }
+        // 点完「允许」又自己在这个 App 里动了手：可能换了一条，不能照旧做下去。
+        if let usedApproval, let press = GuideSession.shared.lastPress(in: subject.pid), press > usedApproval {
+            throw Self.stop("user_active: the user did something in \(subject.app) after allowing this, so Baobox stopped: it may not be what they allowed any more. Look again before you go on; the user will be asked again.")
+        }
         guard needsFront else { return }
         guard GuideSession.shared.userIsQuiet else {
             throw Self.stop("user_active: the user is using the mouse or keyboard, so nothing was done. Try again in a moment.")
@@ -1069,6 +1057,11 @@ extension AIGuideService {
         if actionLog.count > 50 { actionLog.removeLast(actionLog.count - 50) }
     }
 
+    /// 许可只管眼前这一下：用掉了、或做了别的动作，都作废。`reopening`：打开菜单点的那几下。
+    private func dropApprovals(_ subject: Subject, _ client: String, reopening clicks: [String] = []) {
+        approvals = approvals.filter { $0.value.survives(clicks: clicks, client: client, pid: subject.pid) }
+    }
+
     /// 记一笔，等界面变完，带上新的清单。
     static let allowedNote = " (the user allowed it)"
 
@@ -1076,12 +1069,11 @@ extension AIGuideService {
                         menu: MenuOrigin? = nil, leaving: LeavingPage? = nil, watch: RegionWatch? = nil) async -> MCPToolResult {
         record(label, subject, client)
         // 弹窗 AI 看不到：说一声用户同意过，免得它再问一遍、或以为没问。
-        let outcome = usedApproval ? outcome + Self.allowedNote : outcome
-        // 许可只管眼前这一下：用掉了、或做了别的动作，都作废。菜单里那一项的，照原样重新打开菜单的那几下不算别的动作。
-        approvals = approvals.filter { GuideActionPolicy.isReopening(menu?.path ?? [], approved: $0.value.path) }
+        let outcome = usedApproval == nil ? outcome : outcome + Self.allowedNote
+        dropApprovals(subject, client, reopening: menu?.path ?? [])
         menuOrigin = menu
         menuOrigin?.openedAt = Date()
-        usedApproval = false
+        usedApproval = nil
         GuideSession.shared.hideRing()
         var note: String?, window: Int?
         do {
