@@ -33,7 +33,7 @@ extension AIGuideService {
             } catch {
                 let reason = Self.message(of: error)
                 stopped = "Stopped at step \(index + 1) of \(steps.count) (\(step.label)): \(reason)" + (index + 1 < steps.count ? "\nThe steps after it were not done." : "")
-                    + (done.isEmpty ? "" : "\nWhen you go on, do not repeat the steps that are done.")
+                    + (done.isEmpty ? "" : "\nWhen you go on, do not repeat the steps that are done, except to open a menu that has closed.")
                 break
             }
         }

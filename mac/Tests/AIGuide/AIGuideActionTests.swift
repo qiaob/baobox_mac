@@ -356,14 +356,31 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertFalse(isKept([], []))
     }
 
-    /// 未读数、条数写在副标题里的 App：等用户回答的工夫它自己会变，不算换了地方。
+    /// 邮件数写在副标题里：等用户回答的工夫来了新邮件，不算换了地方。别的数变了就是换了东西。
     func testWindowTitleWithACount() {
-        XCTAssertEqual(GuideText.steadyTitle("收件箱 – 12 封未读"), GuideText.steadyTitle("收件箱 – 1,011 封未读"))
-        for (a, b) in [("收件箱 – 12 封未读", "草稿 – 12 封未读"), ("收件箱 – 谷歌", "收件箱 – 苹果"), ("账单 – 2025 – 3 封", "账单 – 2026 – 3 封"), ("日记 – 2025-12-01", "日记 – 2025-12-02"),
-                       ("2025", "2026"), ("team-1", "team-2")] {
-            XCTAssertNotEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b))
+        for (a, b) in [("收件箱 – 12 封未读", "收件箱 – 1,011 封未读"), ("收件箱 – 12 封邮件，3 封未读", "收件箱 – 13 封邮件，4 封未读"), ("工作群 – 9 条未读", "工作群 – 10 条未读"),
+                       ("Inbox – 1 unread message", "Inbox – 2 unread messages"), ("Inbox – 1 Message, 1 Unread", "Inbox – 12 Messages, 3 Unread")] {
+            XCTAssertEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b))
+        }
+        for (a, b) in [("收件箱 – 12 封未读", "草稿 – 12 封未读"), ("收件箱 – 谷歌", "收件箱 – 苹果"), ("信 – 3 封 – 归档", "信 – 4 封 – 归档"), ("2025", "2026"), ("3 封", "4 封"),
+                       ("日记 – 2025-12-01", "日记 – 2025-12-02"), ("日记 – 2025年12月1日", "日记 – 2025年12月2日"), ("Diary – Dec 1, 2025", "Diary – Dec 2, 2025"),
+                       ("合同.pdf – 第 1 页（共 10 页）", "合同.pdf – 第 7 页（共 10 页）"), ("订单 – 编号 1001", "订单 – 编号 1002"), ("Order – #A1023", "Order – #A1024"),
+                       ("收件箱 – 第 3 封，共 12 封", "收件箱 – 第 4 封，共 12 封"), ("收件箱 – 第13封", "收件箱 – 第14封"), ("Inbox – 3 of 12 messages", "Inbox – 4 of 12 messages"),
+                       ("Plan – 2 newsletters", "Plan – 3 newsletters")] {
+            XCTAssertNotEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b), a)
         }
         XCTAssertEqual(GuideText.steadyTitle("下载"), "下载")
+    }
+
+    /// 右键点文件只会弹出菜单，文件名里有「付款」也不用问；按钮、菜单项用右键也可能触发。
+    func testRightClickOnAFile() {
+        for role in ["AXRow", "AXCell", "AXGroup", "AXImage", "AXStaticText"] {
+            XCTAssertEqual(GuideActionPolicy.click(name: "付款单.pdf", role: role, right: true), .allowed, role)
+            XCTAssertEqual(GuideActionPolicy.click(name: "付款单.pdf", role: role), .confirm, role)
+        }
+        for role in ["AXButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink", ""] {
+            XCTAssertEqual(GuideActionPolicy.click(name: "付款", role: role, right: true), .confirm, role)
+        }
     }
 
     func testRowMerge() {

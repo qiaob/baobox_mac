@@ -28,9 +28,11 @@ enum GuideActionPolicy {
         role == "AXStaticText" ? name.count <= 24 : ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXImage", "AXCell"].contains(role)
     }
 
-    static func click(name: String?, role: String) -> Verdict {
+    static func click(name: String?, role: String, right: Bool = false) -> Verdict {
         // 输入框点一下只是把光标放进去；名字常是提示语（「发送给…」）。密码框也能点：密码管理器的填充菜单要点了才出来。
         if TextInsertionPolicy.textRoles.contains(role) { return .allowed }
+        // 右键点一个文件（「付款单.pdf」）只会弹出菜单，点里面那项时再问。按钮、菜单项用右键也可能触发，照问。
+        if right, ["AXRow", "AXCell", "AXGroup", "AXImage", "AXStaticText"].contains(role) { return .allowed }
         return isRisky(name ?? "") ? .confirm : .allowed
     }
 

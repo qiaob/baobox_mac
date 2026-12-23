@@ -177,7 +177,7 @@ enum WindowReader {
     }
 
     /// 展开着的菜单各是一扇小窗。
-    private static func menuWindows(pid: pid_t) -> [ScreenWindow] {
+    static func menuWindows(pid: pid_t) -> [ScreenWindow] {
         screenWindows().filter { $0.pid == pid && $0.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
     }
 
@@ -460,6 +460,11 @@ enum WindowReader {
         guard let list = list(around: handle), let item = list.item else { return nil }
         guard list.selected.contains(where: { one in list.path.contains { CFEqual($0, one) } }) else { return named([item], .clicked, in: list) }
         return named(list.selected, list.isWhole ? .all : .visible, in: list)
+    }
+
+    /// `handle` 在列表的哪一项里，不管选中了谁：每一行都有的「⋯」管的是它那一行。
+    static func row(around handle: AXUIElement) -> GuideSelection? {
+        list(around: handle).flatMap { list in list.item.map { named([$0], .clicked, in: list) } }
     }
 
     private static func named(_ items: [AXUIElement], _ kind: GuideSelection.Kind, in list: List) -> GuideSelection {
@@ -848,20 +853,40 @@ enum WindowReader {
         }
     }
 
-    /// 菜单里的这一项后面还有一层菜单。
-    static func hasSubmenu(_ handle: AXUIElement) -> Bool {
-        elements(copy(handle, kAXChildrenAttribute)).contains { string(copy($0, kAXRoleAttribute)) == kAXMenuRole as String }
+    /// 展开着的菜单里的一项。
+    struct MenuEntry {
+        let name: String?
+        /// 连上前面几层：「删除 ▸ 行」光看「行」，看不出是要删东西。
+        let fullName: String?
+        /// 在第几层，最外面是 1。
+        let level: Int
+        let hasSubmenu: Bool
     }
 
-    /// 子菜单里的一项连上前面几层：「删除 ▸ 行」光看「行」，看不出是要删东西。
-    static func fullName(ofMenuItem handle: AXUIElement, _ name: String?) -> String? {
-        var names = [name].compactMap { $0 }, current = element(copy(handle, kAXParentAttribute))
+    static func menuEntry(_ handle: AXUIElement) -> MenuEntry {
+        let name = Node(handle)?.name
+        var names = [name].compactMap { $0 }, level = 1, current = element(copy(handle, kAXParentAttribute))
         for _ in 0..<12 {
             guard let node = current, let role = string(copy(node, kAXRoleAttribute)), role == kAXMenuRole as String || role == kAXMenuItemRole as String else { break }
-            if role == kAXMenuItemRole as String, let title = string(copy(node, kAXTitleAttribute)), !title.isEmpty { names.insert(title, at: 0) }
+            if role == kAXMenuItemRole as String {
+                level += 1
+                if let title = string(copy(node, kAXTitleAttribute)), !title.isEmpty { names.insert(title, at: 0) }
+            }
             current = element(copy(node, kAXParentAttribute))
         }
-        return names.isEmpty ? nil : names.joined(separator: " ▸ ")
+        return MenuEntry(name: name, fullName: names.isEmpty ? nil : names.joined(separator: " ▸ "), level: level,
+                         hasSubmenu: elements(copy(handle, kAXChildrenAttribute)).contains { string(copy($0, kAXRoleAttribute)) == kAXMenuRole as String })
+    }
+
+    /// 这个点上是菜单里的哪一项。网页自己画的菜单也叫 AXMenuItem，但点「允许」不会让它收起，当普通元素：nil。
+    static func menuEntry(at point: CGPoint, pid: pid_t) -> MenuEntry? {
+        var current = handle(at: point, pid: pid)
+        for _ in 0..<4 {
+            guard let node = current, let role = string(copy(node, kAXRoleAttribute)), role != kAXMenuRole as String else { return nil }
+            if role == kAXMenuItemRole as String { return isInWeb(node) ? nil : menuEntry(node) }
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return nil
     }
 
     static func canPress(_ handle: AXUIElement) -> Bool {

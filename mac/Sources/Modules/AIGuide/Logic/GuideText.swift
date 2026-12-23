@@ -21,13 +21,15 @@ enum GuideText {
         return joined.count <= limit ? joined : String(joined.prefix(limit - 1)) + "…"
     }
 
-    /// 比较前后两次窗口标题用。副标题跟在「 – 」后面，里面的数自己会变（「收件箱 – 12 封未读」），只认字。
-    /// 一个字都没有的（日期、编号）原样比。
+    /// 比较前后两次窗口标题用。副标题跟在「 – 」后面，来了新邮件，里面的封数自己会变（「收件箱 – 12 封未读」），不算。
+    /// 别的数都算：日期、页码、订单号变了，就是换了东西。
     static func steadyTitle(_ title: String) -> String {
         guard let dash = title.range(of: " – ", options: .backwards) else { return title }
-        let words = title[dash.upperBound...].filter(\.isLetter)
-        return words.isEmpty ? title : title[..<dash.upperBound] + words
+        return title[..<dash.upperBound] + title[dash.upperBound...].replacingOccurrences(of: mailCount, with: "#", options: [.regularExpression, .caseInsensitive])
     }
+
+    /// 「第 3 封」是哪一封，不是有几封。
+    private static let mailCount = "(?<![0-9,第])(?<!第 )[0-9][0-9,]*\\s?(封|[条则个條則個]?(未读|未讀|新消息|新邮件)|unread( (messages?|emails?))?\\b|(new )?(messages?|emails?)\\b)"
 
     struct Snapshot {
         var id: Int
