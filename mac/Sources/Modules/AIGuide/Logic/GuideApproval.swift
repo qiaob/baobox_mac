@@ -11,7 +11,7 @@ struct GuideApproval {
     let path: [String]
     let at: Date
 
-    /// `lastPress`：用户上一次自己在这个 App 里点鼠标、按键的时间。答完之后动过，可能换了一条，就不算了。
+    /// `lastPress`：用户上一次自己在这个 App 里点鼠标、按键、滚动的时间。答完之后动过，可能换了一条，就不算了。
     func isValid(path: [String]?, lastPress: Date?, now: Date = Date()) -> Bool {
         now.timeIntervalSince(at) < Self.lifetime && path == self.path && (lastPress ?? .distantPast) <= at
     }

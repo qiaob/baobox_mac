@@ -23,8 +23,9 @@ final class GuideSession {
     private var ring: GuideRingWindow?
     private var monitors: [Any] = []
     private var lastUserInput = Date.distantPast
-    /// 用户上一次在每个 App 里点鼠标、按键的时间。只在 `listen` 的那段时间里靠得住。
+    /// 用户上一次在每个 App 里点鼠标、按键、滚动的时间。只在 `listen` 的那段时间里靠得住。
     private var presses: [pid_t: Date] = [:]
+    private var lastScroll = Date.distantPast
     /// 状态条收起了，也听到这个时候。
     private var listenUntil = Date.distantPast
     private var endWork: DispatchWorkItem?
@@ -92,7 +93,12 @@ final class GuideSession {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.1) { MainActor.assumeIsolated { GuideSession.shared.stopMonitors() } }
     }
 
-    func lastPress(in pid: pid_t) -> Date? { presses[pid] }
+    func lastPress(in pid: pid_t) -> Date? {
+        guard IsSecureEventInputEnabled() else { return presses[pid] }
+        // 有密码框开着时，按键不给监听看，说不出按在了哪个 App 里：都当成这个。系统记的时间会晚一点点。
+        let key = Date().addingTimeInterval(-CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) - 0.3)
+        return max(presses[pid] ?? .distantPast, key)
+    }
 
     /// 用户在这之后点过鼠标、按过键。直接问系统：监听在状态条收起后就停了，弹窗可以等更久。
     static func userPressed(since date: Date) -> Bool {
@@ -110,10 +116,10 @@ final class GuideSession {
 
     private func startMonitors() {
         // 监听开始之前的那一下也算：取各类输入里最近的一次。
-        let idle = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
+        let idle = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
             .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
         lastUserInput = Date().addingTimeInterval(-idle)
-        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { event in
             MainActor.assumeIsolated { GuideSession.shared.handle(event) }
         }) { monitors.append(monitor) }
@@ -124,11 +130,22 @@ final class GuideSession {
     }
 
     private func handle(_ event: NSEvent) {
-        // Baobox 自己发的（点击、滚动、粘贴）不是用户。
-        if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) { return }
+        // AI 正在动手时，Baobox 发的（点击、滚动、粘贴）不是用户。别的时候是用户借 Baobox 动的手（键盘点击、粘贴历史），照样算。
+        let isOwn = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier)
+        if isOwn, AIGuideService.shared.actingClient != nil { return }
         lastUserInput = Date()
-        if event.type == .keyDown, event.keyCode == 53 { stopByUser() }
-        if [.leftMouseDown, .rightMouseDown, .keyDown].contains(event.type), let pid = Self.target(of: event) { presses[pid] = lastUserInput }
+        if event.type == .keyDown, event.keyCode == 53, !isOwn { stopByUser() }
+        if isPress(event), let pid = Self.target(of: event) { presses[pid] = lastUserInput }
+    }
+
+    /// 可能换掉选中的、翻到另一张的那几种。
+    private func isPress(_ event: NSEvent) -> Bool {
+        guard event.type == .scrollWheel else { return [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(event.type) }
+        // 松手后的惯性不算。滚动一秒来上百个，查是谁的窗口要点时间：隔一会儿看一个就够。
+        guard event.momentumPhase.isEmpty, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0,
+              lastUserInput.timeIntervalSince(lastScroll) > 0.2 else { return false }
+        lastScroll = lastUserInput
+        return true
     }
 
     /// 这一下是给哪个 App 的；nil = 不算在谁头上。

@@ -26,7 +26,7 @@ extension AIGuideService {
         let pid: pid_t
         let bundleID: String
         let app: String
-        let windowID: Int?
+        var windowID: Int?
         let item: WindowReader.Item?
         /// 按坐标点的地方，相对窗口左上角。
         var spot: CGPoint?
@@ -72,7 +72,10 @@ extension AIGuideService {
         guard actingClient == nil else { return .error("Another action is still running. Do one action at a time.") }
         actingClient = client
         usedApproval = nil
+        settledInput = GuideInput.count
         defer {
+            // 点过、按过，后来却报错退出：选中的可能已经换了，之前的「允许」不能接着用。做成了的在 `finish` 里清过。
+            if GuideInput.count != settledInput { dropApprovals(actingPid, client) }
             actingClient = nil
             GuideSession.shared.hideRing()
         }
@@ -394,7 +397,7 @@ extension AIGuideService {
                 GuideInput.mouse(.leftMouseDragged, at: start)
             }
             GuideInput.mouse(.leftMouseUp, at: start)
-            dropApprovals(subject, client)
+            dropApprovals(subject.pid, client)
             throw Self.stop("Let go early, back where it started. Look before you try again. \(Self.message(of: error))")
         }
         GuideInput.mouse(.leftMouseUp, at: end ?? start)
@@ -410,20 +413,25 @@ extension AIGuideService {
 
     func type(_ arguments: TypeArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
         let label = arguments.enter ? L("aiguide.log.typeEnter \(arguments.text.count)") : L("aiguide.log.type \(arguments.text.count)")
+        // 弹窗里只写字数。许可认内容：换一句一样长的，得重新问。
+        let words = "\(arguments.text.hashValue)"
         /// 打完要按回车的，和 `press` 按回车同一个规矩；先问再打。
-        func checkEnter(_ subject: Subject) async throws {
+        func checkEnter(_ subject: inout Subject) async throws {
             guard arguments.enter else { return }
             let verdict = GuideActionPolicy.press(try GuideKey(parsing: "return"), inPassword: false, bundleID: subject.bundleID)
-            try await check(verdict, label, subject, client, generation)
+            if verdict == .confirm { try await pin(&subject, client) }
+            try await check(verdict, label, subject, client, generation, place: words)
         }
         var submits: String?
         /// 网页表单里按回车等于点提交。
-        func checkSubmit(_ subject: Subject) async throws {
+        func checkSubmit(_ subject: inout Subject) async throws {
             guard arguments.enter else { return }
             submits = await submitButton(try GuideKey(parsing: "return"), field: subject.item?.handle, subject)
-            if let submits { try await check(.confirm, L("aiguide.log.enterSubmits \(submits)"), subject, client, generation) }
+            guard let submits else { return }
+            try await pin(&subject, client)
+            try await check(.confirm, L("aiguide.log.enterSubmits \(submits)"), subject, client, generation, place: words)
         }
-        let subject: Subject
+        var subject: Subject
         var isUnsure = false
         switch arguments.target {
         case .element(let id):
@@ -431,17 +439,17 @@ extension AIGuideService {
             try await permit(subject, client, generation)
             let element = try await liveElement(subject)
             try await check(GuideActionPolicy.type(role: element.role, secure: element.secure), label, subject, client, generation)
-            try await checkEnter(subject)
-            try await checkSubmit(subject)
+            try await checkEnter(&subject)
+            try await checkSubmit(&subject)
             try await putCursor(in: subject, client, generation)
         case .cursor(let app):
             subject = try appSubject(app, window: arguments.window)
             try await permit(subject, client, generation)
-            try await checkEnter(subject)
+            try await checkEnter(&subject)
             try await bringForward(subject, client, generation)
             try await checkFrontWindow(subject, client)
             try await checkPage(subject)
-            try await checkSubmit(subject)
+            try await checkSubmit(&subject)
             if submits != nil {
                 // 刚问过，焦点可能不在了。
                 try await bringForward(subject, client, generation)
@@ -471,7 +479,7 @@ extension AIGuideService {
             } catch let stop as Stop {
                 // 字已经进去了，得说清楚：再打一遍就成了两份。
                 record(L("aiguide.log.type \(arguments.text.count)"), subject, client)
-                dropApprovals(subject, client)
+                dropApprovals(subject.pid, client)
                 let reason = stop.message.replacingOccurrences(of: ", so nothing was done. Try again in a moment", with: "")
                 throw Self.stop("The text was entered, but return was not pressed. Do not type it again: look, then press return. Reason: \(reason)")
             }
@@ -538,12 +546,13 @@ extension AIGuideService {
                        windowID: window, item: nil, icon: app.icon)
     }
 
-    /// 只说了 App 的（按键、打在光标处）：最前面得是指定的那扇窗；没指定的话，得是这个 AI 读过的，免得按进用户的另一扇窗。
-    private func checkFrontWindow(_ subject: Subject, _ client: String) async throws {
+    /// 只说了 App 的（按键、打在光标处）：最前面得是指定的那扇窗；没指定的话，得是这个 AI 读过的，免得按进用户的另一扇窗。返回最前面的是哪扇。
+    @discardableResult
+    private func checkFrontWindow(_ subject: Subject, _ client: String) async throws -> Int? {
         let pid = subject.pid
         guard let front = await Self.touching(pid, { WindowReader.frontWindow(pid: pid) }) else {
             if let wanted = subject.windowID { throw Self.stop("Window \(wanted) of \(subject.app) is not on the current desktop.") }
-            return
+            return nil
         }
         let title = front.title.map { " \"\(GuideText.oneLine($0, limit: GuideText.maxValueLength))\"" } ?? ""
         if let wanted = subject.windowID {
@@ -551,10 +560,16 @@ extension AIGuideService {
         } else if !hasRead(front.id, pid: pid, client: client) {
             throw Self.stop("Nothing was done: the front window of \(subject.app) is \(front.id)\(title), which you have not read. Look at it first, or give window.")
         }
+        return front.id
+    }
+
+    /// 要问用户、又没说哪扇窗的：认准此刻最前面那扇。等回答的工夫换了窗，许可不能跟过去。
+    private func pin(_ subject: inout Subject, _ client: String) async throws {
+        if subject.windowID == nil { subject.windowID = try await checkFrontWindow(subject, client) }
     }
 
     func press(_ arguments: PressArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
-        let subject = try appSubject(arguments.app, window: arguments.window)
+        var subject = try appSubject(arguments.app, window: arguments.window)
         try await permit(subject, client, generation)
         let pid = subject.pid
         func verdict(_ key: GuideKey) async -> GuideActionPolicy.Verdict {
@@ -574,6 +589,7 @@ extension AIGuideService {
         }
         // 要问的先问完再开始按：按到一半停下来问，重来时前面的键会重复。
         if arguments.keys.contains(where: { GuideActionPolicy.press($0, inPassword: false, bundleID: subject.bundleID) == .confirm }) {
+            try await pin(&subject, client)
             try await check(.confirm, label, subject, client, generation, place: asked.chosen?.key ?? "")
         }
         try await bringForward(subject, client, generation)
@@ -581,6 +597,7 @@ extension AIGuideService {
         // 要按的头一个键会触发「提交」这类按钮：先问。后面的键到时候才知道焦点在哪，见循环里。
         var allowed: String?
         if let first = arguments.keys.first, let button = await submitButton(first, subject) {
+            try await pin(&subject, client)
             try await check(.confirm, L("aiguide.log.enterSubmits \(button)"), subject, client, generation)
             allowed = button
             try await bringForward(subject, client, generation)
@@ -620,7 +637,7 @@ extension AIGuideService {
         } catch let stop as Stop where !pressed.isEmpty {
             let done = pressed.joined(separator: " ")
             record(L("aiguide.log.press \(done)"), subject, client)
-            dropApprovals(subject, client)
+            dropApprovals(subject.pid, client)
             throw Self.stop("Only pressed: \(done). The rest was not pressed. \(stop.message)")
         }
         return await finish("pressed \(all)", label, subject, client, generation, leaving: leaving, watch: watch)
@@ -980,6 +997,7 @@ extension AIGuideService {
     /// 动手前的最后一道。
     private func ready(_ subject: Subject, _ client: String, _ generation: Int, needsFront: Bool = true) throws {
         try stillGoing(client, generation)
+        actingPid = subject.pid
         guard actionGrants.decision(client: client, bundleID: subject.bundleID) == .allowed else { throw Self.stop("You may no longer operate \(subject.app).") }
         guard !ScreenLock.isLocked, !GuideConsentPanel.shared.isAsking else { throw Self.stop("The screen is locked or Baobox is asking the user something. Try again later.") }
         // 点完「允许」又自己在这个 App 里动了手：可能换了一条，不能照旧做下去。
@@ -1058,8 +1076,9 @@ extension AIGuideService {
     }
 
     /// 许可只管眼前这一下：用掉了、或做了别的动作，都作废。`reopening`：打开菜单点的那几下。
-    private func dropApprovals(_ subject: Subject, _ client: String, reopening clicks: [String] = []) {
-        approvals = approvals.filter { $0.value.survives(clicks: clicks, client: client, pid: subject.pid) }
+    private func dropApprovals(_ pid: pid_t, _ client: String, reopening clicks: [String] = []) {
+        approvals = approvals.filter { $0.value.survives(clicks: clicks, client: client, pid: pid) }
+        settledInput = GuideInput.count
     }
 
     /// 记一笔，等界面变完，带上新的清单。
@@ -1070,7 +1089,7 @@ extension AIGuideService {
         record(label, subject, client)
         // 弹窗 AI 看不到：说一声用户同意过，免得它再问一遍、或以为没问。
         let outcome = usedApproval == nil ? outcome : outcome + Self.allowedNote
-        dropApprovals(subject, client, reopening: menu?.path ?? [])
+        dropApprovals(subject.pid, client, reopening: menu?.path ?? [])
         menuOrigin = menu
         menuOrigin?.openedAt = Date()
         usedApproval = nil
