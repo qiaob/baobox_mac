@@ -325,14 +325,45 @@ final class AIGuideActionTests: XCTestCase {
         for name in ["清倒废纸篓…", "删除信箱…", "抹掉已删除邮件", "Empty Trash…", "Delete Mailbox…", "Erase Deleted Items", "发送", "复制", ""] {
             XCTAssertFalse(GuideActionPolicy.actsOnSelection(menuItem: name), name)
         }
-        for role in ["AXMenuButton", "AXPopUpButton"] { XCTAssertTrue(GuideActionPolicy.opensMenu(role: role), role) }
-        XCTAssertFalse(GuideActionPolicy.opensMenu(role: "AXButton"))
 
         // 太长的从中间省略：区别在末尾的两个文件不能看着一样。
         let long = String(repeating: "很长的名字", count: 12)
         XCTAssertEqual(GuideSelection.short(long + "1.pdf").count, 50)
         XCTAssertNotEqual(GuideSelection.short(long + "1.pdf"), GuideSelection.short(long + "2.pdf"))
         XCTAssertEqual(GuideSelection.short("资料01.txt"), "资料01.txt")
+    }
+
+    /// 子菜单里的一项连着前面几层一起看。
+    func testSubmenuNames() {
+        for name in ["删除 ▸ 行", "Delete ▸ Rows"] { XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXMenuItem"), .confirm, name) }
+        for name in ["行", "Rows", "移到 ▸ 工作"] { XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXMenuItem"), .allowed, name) }
+    }
+
+    /// 用户点「允许」会让菜单收起。照原样重新打开，许可还在；点了别的就作废。
+    func testReopeningTheMenu() {
+        func isKept(_ clicks: [String], _ approved: [String]) -> Bool { GuideActionPolicy.isReopening(clicks, approved: approved) }
+        XCTAssertTrue(isKept(["更多"], ["更多"]))
+        // 子菜单要点两下，头一下不能就作废了。
+        XCTAssertTrue(isKept(["右键 行甲"], ["右键 行甲", "移到 ▸"]))
+        XCTAssertTrue(isKept(["右键 行甲", "移到 ▸"], ["右键 行甲", "移到 ▸"]))
+        // 「下一条」「行乙」之后再打开同一个「更多」，管的就是另一条了。
+        for other in ["下一条", "行乙", "右键 行乙"] { XCTAssertFalse(isKept([other], ["更多"]), other) }
+        XCTAssertFalse(isKept(["右键 行甲", "复制到 ▸"], ["右键 行甲", "移到 ▸"]))
+        XCTAssertFalse(isKept(["更多", "移到 ▸"], ["更多"]))
+        // 做的不是点击，或者许可不是菜单里那一项的。
+        XCTAssertFalse(isKept([], ["更多"]))
+        XCTAssertFalse(isKept(["更多"], []))
+        XCTAssertFalse(isKept([], []))
+    }
+
+    /// 未读数、条数写在副标题里的 App：等用户回答的工夫它自己会变，不算换了地方。
+    func testWindowTitleWithACount() {
+        XCTAssertEqual(GuideText.steadyTitle("收件箱 – 12 封未读"), GuideText.steadyTitle("收件箱 – 1,011 封未读"))
+        for (a, b) in [("收件箱 – 12 封未读", "草稿 – 12 封未读"), ("收件箱 – 谷歌", "收件箱 – 苹果"), ("账单 – 2025 – 3 封", "账单 – 2026 – 3 封"), ("日记 – 2025-12-01", "日记 – 2025-12-02"),
+                       ("2025", "2026"), ("team-1", "team-2")] {
+            XCTAssertNotEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b))
+        }
+        XCTAssertEqual(GuideText.steadyTitle("下载"), "下载")
     }
 
     func testRowMerge() {

@@ -176,11 +176,16 @@ enum WindowReader {
                     pictureWindows: pictureWindows(chosen.window.id), hiddenRows: walker.hiddenRows)
     }
 
-    /// 展开着的菜单，最外面那层。菜单栏里的不算，`scanMenuBar` 会读。
+    /// 展开着的菜单各是一扇小窗。
+    private static func menuWindows(pid: pid_t) -> [ScreenWindow] {
+        screenWindows().filter { $0.pid == pid && $0.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+    }
+
+    /// 展开着的菜单，最外面那层。菜单栏里的不算，`scanMenuBar` 会读；网页自己画的也不算。
     private static func openMenus(pid: pid_t, app: AXUIElement) -> [AXUIElement] {
         var menus = elements(copy(app, kAXChildrenAttribute)).filter { string(copy($0, kAXRoleAttribute)) == kAXMenuRole as String }
-        // 每个菜单是一扇小窗，从它上面的一点往外找。顶上可能是一排图标（访达），那里读到的是底下的东西：多试几处。
-        for window in screenWindows() where window.pid == pid && window.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) {
+        // 从小窗上的一点往外找。顶上可能是一排图标（访达），那里读到的是底下的东西：多试几处。
+        for window in menuWindows(pid: pid) {
             for part in [0.5, 0.3, 0.7, 0.9] {
                 guard let menu = handle(at: CGPoint(x: window.frame.midX, y: window.frame.minY + window.frame.height * part), pid: pid).flatMap(outermostMenu) else { continue }
                 if !menus.contains(where: { CFEqual($0, menu) }) { menus.append(menu) }
@@ -198,7 +203,7 @@ enum WindowReader {
             if role == kAXMenuRole as String { menu = node } else if menu != nil, role != kAXMenuItemRole as String { break }
             current = element(copy(node, kAXParentAttribute))
         }
-        return menu
+        return menu.flatMap { isInWeb($0) ? nil : $0 }
     }
 
     /// 只找密码框，别的都不看，所以能走得比清单远得多。找到才不给画面；页面太大没走完就放行：密码框在画面上只显示圆点。
@@ -220,6 +225,7 @@ enum WindowReader {
         let window: CGRect
         let query: String
         var deadline = Date.distantPast
+        var limit = 0
         /// 读到的元素数，不管合不合过滤词。
         var found = 0
         var items: [Item] = []
@@ -242,7 +248,7 @@ enum WindowReader {
         /// 时间和个数从头算，读到的留着。
         mutating func restart() {
             deadline = Date().addingTimeInterval(query.isEmpty ? WindowReader.scanTime : WindowReader.queryScanTime)
-            (nodes, found) = (0, 0)
+            (nodes, found, limit) = (0, 0, items.count + WindowReader.maxElements)
         }
 
         mutating func walk(_ root: AXUIElement, inMenu: Bool = false, inWeb: Bool = false) {
@@ -251,7 +257,7 @@ enum WindowReader {
 
         /// 返回子树里的文字，给没有名字的按钮当名字。
         private mutating func visit(_ handle: AXUIElement, depth: Int, clip: CGRect, inMenu: Bool, inWeb: Bool, insideControl: Bool, spoken: String = "") -> [String] {
-            guard depth <= WindowReader.maxDepth, nodes < WindowReader.maxNodes, items.count < WindowReader.maxElements, Date() < deadline else {
+            guard depth <= WindowReader.maxDepth, nodes < WindowReader.maxNodes, items.count < limit, Date() < deadline else {
                 truncated = true
                 return []
             }
@@ -436,10 +442,11 @@ enum WindowReader {
     // MARK: - 选中了谁
 
     /// 键盘焦点所在的元素。光标在文字里（正在改名、写邮件）时是 nil：那时 ⌘⌫、「删除」管的是字。
-    static func listFocus(pid: pid_t) -> AXUIElement? {
-        element(copy(application(pid), kAXFocusedUIElementAttribute)).flatMap {
-            TextInsertionPolicy.textRoles.contains(string(copy($0, kAXRoleAttribute)) ?? "") ? nil : $0
-        }
+    /// 菜单开着时系统只说「在 App 上」，给打开它之前的那个（`before`）。
+    static func listFocus(pid: pid_t, before: AXUIElement? = nil) -> AXUIElement? {
+        let focus = element(copy(application(pid), kAXFocusedUIElementAttribute)), role = focus.flatMap { string(copy($0, kAXRoleAttribute)) }
+        if [nil, kAXApplicationRole, kAXMenuRole, kAXMenuItemRole].contains(role) { return menuWindows(pid: pid).isEmpty ? nil : before }
+        return TextInsertionPolicy.textRoles.contains(role ?? "") ? nil : focus
     }
 
     /// `handle` 所在的列表选中了哪几项。说不准的是 nil：不在列表里、列表不报、在网页里，或者它只报看得见的、看得见的又一个都没选。
@@ -457,8 +464,10 @@ enum WindowReader {
 
     private static func named(_ items: [AXUIElement], _ kind: GuideSelection.Kind, in list: List) -> GuideSelection {
         let first = items.prefix(GuideSelection.maxShown), origin = frame(of: list.handle)?.origin ?? .zero
-        let places = (first + items.dropFirst(first.count).suffix(1)).map { item in
-            frame(of: item).map { "\(Int(($0.minX - origin.x).rounded())),\(Int(($0.minY - origin.y).rounded()))" } ?? ""
+        let places = (first + items.dropFirst(first.count).suffix(1)).map { item -> String in
+            // SwiftUI 的列表只报露出来的那块在哪，滚一下位置就变：有行号的认行号。
+            if string(copy(item, kAXRoleAttribute)) == kAXRowRole, let index = copy(item, kAXIndexAttribute) as? Int { return "\(index)" }
+            return frame(of: item).map { "\(Int(($0.minX - origin.x).rounded())),\(Int(($0.minY - origin.y).rounded()))" } ?? ""
         }
         return GuideSelection(kind: kind, names: first.map(title), count: items.count, places: places)
     }
@@ -842,6 +851,17 @@ enum WindowReader {
     /// 菜单里的这一项后面还有一层菜单。
     static func hasSubmenu(_ handle: AXUIElement) -> Bool {
         elements(copy(handle, kAXChildrenAttribute)).contains { string(copy($0, kAXRoleAttribute)) == kAXMenuRole as String }
+    }
+
+    /// 子菜单里的一项连上前面几层：「删除 ▸ 行」光看「行」，看不出是要删东西。
+    static func fullName(ofMenuItem handle: AXUIElement, _ name: String?) -> String? {
+        var names = [name].compactMap { $0 }, current = element(copy(handle, kAXParentAttribute))
+        for _ in 0..<12 {
+            guard let node = current, let role = string(copy(node, kAXRoleAttribute)), role == kAXMenuRole as String || role == kAXMenuItemRole as String else { break }
+            if role == kAXMenuItemRole as String, let title = string(copy(node, kAXTitleAttribute)), !title.isEmpty { names.insert(title, at: 0) }
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return names.isEmpty ? nil : names.joined(separator: " ▸ ")
     }
 
     static func canPress(_ handle: AXUIElement) -> Bool {

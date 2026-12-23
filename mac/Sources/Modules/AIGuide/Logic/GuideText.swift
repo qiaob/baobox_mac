@@ -21,6 +21,14 @@ enum GuideText {
         return joined.count <= limit ? joined : String(joined.prefix(limit - 1)) + "…"
     }
 
+    /// 比较前后两次窗口标题用。副标题跟在「 – 」后面，里面的数自己会变（「收件箱 – 12 封未读」），只认字。
+    /// 一个字都没有的（日期、编号）原样比。
+    static func steadyTitle(_ title: String) -> String {
+        guard let dash = title.range(of: " – ", options: .backwards) else { return title }
+        let words = title[dash.upperBound...].filter(\.isLetter)
+        return words.isEmpty ? title : title[..<dash.upperBound] + words
+    }
+
     struct Snapshot {
         var id: Int
         var app: String

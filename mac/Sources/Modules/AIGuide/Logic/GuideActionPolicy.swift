@@ -73,8 +73,9 @@ enum GuideActionPolicy {
             .contains(name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ….")))
     }
 
-    /// 点了会弹出菜单的按钮。
-    static func opensMenu(role: String) -> Bool { role == "AXMenuButton" || role == "AXPopUpButton" }
+    /// 点到 `clicks` 这一步，菜单里那一项的许可还留不留。用户点「允许」时菜单收起了，得重新打开：和允许时那几下（`approved`）从头一样才留。
+    /// 再往前点过的不能跟着重来：「下一条 → 更多」再点一遍，就是另一条了。
+    static func isReopening(_ clicks: [String], approved: [String]) -> Bool { !clicks.isEmpty && approved.starts(with: clicks) }
 
     /// 网页表单里按回车等于点提交：旁边这些按钮里有没有撤不回来的，有就返回它的名字。删除类不算，回车不会触发它们。
     /// 登录框（旁边有密码框）里光叫「提交」的不问；「付款」照样问。

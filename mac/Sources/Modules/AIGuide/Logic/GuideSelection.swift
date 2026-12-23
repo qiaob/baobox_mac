@@ -19,7 +19,7 @@ struct GuideSelection: Equatable {
     /// 前 `maxShown` 项的名字；没有字的是 nil。
     let names: [String?]
     let count: Int
-    /// 前几项和最后一项在列表里的位置：名字一样的两个文件也分得开。
+    /// 前几项和最后一项是第几行，图标是在列表里的位置：名字一样的两个文件也分得开。
     /// 不用系统给的元素标识：列表一刷新就全变，换了文件夹、同一格的又可能不变。
     let places: [String]
 

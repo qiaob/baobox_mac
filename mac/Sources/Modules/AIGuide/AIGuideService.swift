@@ -13,8 +13,8 @@ final class AIGuideService: ObservableObject {
     @Published private(set) var actionGrants: GuideGrants
     /// 最近的操作，新的在前；只在内存里。
     @Published var actionLog: [LogEntry] = []
-    /// 「允许这一次」→ 到什么时候为止。动作做成、或中间做过别的动作就清掉。
-    var approvals: [String: Date] = [:]
+    /// 「允许这一次」：到什么时候为止；菜单里的那一项，还有菜单是点了哪几下打开的（别的动作是空的）。用掉了、或中间做过别的动作就清掉。
+    var approvals: [String: (until: Date, path: [String])] = [:]
     var usedApproval = false
     /// 菜单是从哪打开的。菜单开着时系统不报焦点在哪，里面的「移到废纸篓」管的是谁，要从这里找。
     var menuOrigin: MenuOrigin?
