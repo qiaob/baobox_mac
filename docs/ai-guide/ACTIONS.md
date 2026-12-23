@@ -66,6 +66,7 @@
    - ⌘⌫ 看键盘焦点所在的列表。什么都没选就不弹窗，直接告诉 AI。要单独按：夹在一串键里，弹窗里写的就不是真正会删的那个。按之前再核对一次，换了就不按。
    - 认是不是同几项，看名字、项数、第几行（图标没有行号，看在列表里的位置）、窗口标题，不用系统给的元素标识：列表一刷新它就全变，换了文件夹又可能不变。
      窗口标题只比字，不比数和符号：它们自己会变（「收件箱 – 12 封未读」、倒计时），一起比就会一直重问、永远做不成。用户自己翻到「第 4 页」的，动过手，许可本来就作废了。
+     已知分不出来的：弹窗还开着时，用户换到只差数字的另一个文件夹（「2025」换到「2026」）、选中同一个位置的同名文件，再点「允许」。要改的话，访达在文件名上报得出文件地址（`AXURL`）。
      右键菜单开着时系统不报焦点在哪扇窗，认最前面那扇：不然允许了 ⌘⌫ 也按不下去（访达实测）。
    - 菜单开着时系统不报焦点在哪，每次点之前先记下；从一个菜单换到另一个、菜单开着就按 ⌘⌫，认的都是打开头一个之前的焦点。
      右键菜单写右键点的那一项；它是选中的之一，就写选中的那几项（访达实测）。菜单栏、工具栏里的菜单写焦点所在列表选中的。内容里的「⋯」、子菜单说不准管的是谁，不写。
@@ -112,8 +113,8 @@ AI 自己的客户端、⌘V（会贴出剪贴板里的东西）、「允许」�
 
 ## 6. 代码
 
-`AIGuideActions.swift`（各个操作工具、动手前的检查）、`AIGuideSteps.swift`（一次交一串步骤，见 `STEPS.md`）、`GuideInput.swift`（真的点、按、滚）、`GuideSession.swift`（状态条、Esc、用户动没动）、
-`Logic/GuideChanges.swift`（只说变化）、`Logic/GuideActionPolicy.swift` / `GuideKey.swift` / `GuideActionArguments.swift`。
+`AIGuideActions.swift`（各个操作工具、动手前的检查）、`AIGuideSteps.swift`（一次交一串步骤，见 `STEPS.md`）、`GuideInput.swift`（真的点、按、滚）、`GuideSession.swift`（状态条、Esc、用户动没动、在哪个 App 里动的）、
+`Logic/GuideChanges.swift`（只说变化）、`Logic/GuideActionPolicy.swift` / `GuideApproval.swift` / `GuideKey.swift` / `GuideActionArguments.swift`。
 
 ## 实测记录（2026-12-21，另一个 AI 会话在 Brave / Chrome / 文本编辑 / 计算器上跑）
 
