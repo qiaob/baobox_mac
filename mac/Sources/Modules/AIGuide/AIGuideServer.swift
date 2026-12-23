@@ -101,7 +101,8 @@ private struct AIGuideHandler: MCPToolHandler {
         """
         Baobox lets you read and operate apps on the user's Mac. Start with open_app or look, then click, type, press, scroll or drag. When you already know several \
         steps, such as a whole form, send them together with run_steps: it is much faster. Each action returns what changed in the window as text, or a full new list when a lot changed. That text is how you confirm a step: do not \
-        take screenshots to check your work, they are slow. Ids stay valid until they are listed as gone. For pictures, games or charts, use look with \
+        take screenshots to check your work, they are slow. Ids stay valid until they are listed as gone, but only your \(AIGuideService.maxSnapshots) most \
+        recent lists are kept (each look and each full list counts): look again before using ids from an older one. For pictures, games or charts, use look with \
         read_picture, which returns the recognized text with positions; when you repeat steps there, give press or click read_region (and read_grid \
         for a board) so that each step returns the new state at once. The user sees a ring before each action and can \
         stop you with Esc; if you are told that they stopped you, do not continue. Baobox asks the user the first time you operate an app and \

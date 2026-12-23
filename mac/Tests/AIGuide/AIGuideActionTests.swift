@@ -283,6 +283,130 @@ final class AIGuideActionTests: XCTestCase {
         XCTAssertNil(GuideGrip.point(in: row, texts: [CGRect(x: 0, y: 0, width: 50, height: 18)], images: []))
     }
 
+    func testWhatIsSelected() throws {
+        func key(_ text: String) throws -> GuideKey { try GuideKey(parsing: text) }
+        XCTAssertTrue(try key("cmd+delete").actsOnSelection)
+        XCTAssertTrue(try key("opt+cmd+delete").actsOnSelection)
+        // 访达的 ⇧⌘⌫ 是清倒废纸篓：照样每次问，但写上选中的是谁，用户会以为只删那一个。
+        for other in ["shift+cmd+delete", "opt+shift+cmd+delete", "ctrl+cmd+delete"] {
+            XCTAssertFalse(try key(other).actsOnSelection, other)
+            XCTAssertEqual(GuideActionPolicy.press(try key(other), inPassword: false, bundleID: "com.apple.finder"), .confirm, other)
+        }
+        XCTAssertFalse(try key("delete").actsOnSelection)
+        XCTAssertFalse(try key("cmd+d").actsOnSelection)
+
+        func chosen(_ names: [String?], count: Int? = nil, at places: [String] = ["0,0"]) -> GuideSelection {
+            GuideSelection(kind: .all, names: names, count: count ?? names.count, places: places)
+        }
+        let one = chosen(["资料01.txt"])
+        XCTAssertNil(one.refusal([try key("cmd+delete")]))
+        // 夹在一串键里：弹窗里写的不是真正会删的那个。
+        XCTAssertTrue(try XCTUnwrap(one.refusal([key("down"), key("cmd+delete")])).contains("on its own"))
+        // 什么都没选：不用问用户。⌥⌘⌫ 在表格软件里是删行，不拦。
+        XCTAssertTrue(try XCTUnwrap(chosen([]).refusal([key("cmd+delete")])).contains("Nothing is selected"))
+        XCTAssertNil(chosen([]).refusal([try key("opt+cmd+delete")]))
+
+        XCTAssertEqual(chosen(["a", "b", "c"], count: 4).shown, ["a", "b", "c"])
+        // 有一个读不出名字：一个都不写，不然像是只有写出来的那两个。
+        XCTAssertEqual(chosen(["a", nil, "c"]).shown, [])
+
+        // 许可认的是哪几项：名字不同、名字一样的另一个文件、多选了一项，都得重新问。
+        for other in [chosen(["资料02.txt"]), chosen(["资料01.txt"], at: ["0,20"]), chosen(["资料01.txt"], count: 2), chosen([nil])] {
+            XCTAssertNotEqual(one, other)
+            XCTAssertNotEqual(one.key, other.key)
+        }
+        XCTAssertNotEqual(chosen(["a b"]).key, chosen(["a", "b"], count: 1).key)
+
+        // 菜单里只有这几项管的是选中的东西。清倒废纸篓、删除信箱后面写上「选中的是「资料01.txt」」，用户会以为只删这一个。
+        for name in ["移到废纸篓", "删除", "删除…", "立即删除…", "Move to Trash", "Delete", "Delete Immediately…"] {
+            XCTAssertTrue(GuideActionPolicy.actsOnSelection(menuItem: name), name)
+            XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXMenuItem"), .confirm, name)
+        }
+        for name in ["清倒废纸篓…", "删除信箱…", "抹掉已删除邮件", "Empty Trash…", "Delete Mailbox…", "Erase Deleted Items", "发送", "复制", ""] {
+            XCTAssertFalse(GuideActionPolicy.actsOnSelection(menuItem: name), name)
+        }
+
+        // 太长的从中间省略：区别在末尾的两个文件不能看着一样。
+        let long = String(repeating: "很长的名字", count: 12)
+        XCTAssertEqual(GuideSelection.short(long + "1.pdf").count, 50)
+        XCTAssertNotEqual(GuideSelection.short(long + "1.pdf"), GuideSelection.short(long + "2.pdf"))
+        XCTAssertEqual(GuideSelection.short("资料01.txt"), "资料01.txt")
+    }
+
+    /// 子菜单里的一项连着前面几层一起看。
+    func testSubmenuNames() {
+        for name in ["删除 ▸ 行", "Delete ▸ Rows"] { XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXMenuItem"), .confirm, name) }
+        for name in ["行", "Rows", "移到 ▸ 工作"] { XCTAssertEqual(GuideActionPolicy.click(name: name, role: "AXMenuItem"), .allowed, name) }
+    }
+
+    /// 用户点「允许」会让菜单收起。照原样重新打开，许可还在；点了别的就作废。
+    func testReopeningTheMenu() {
+        func isKept(_ clicks: [String], _ approved: [String]) -> Bool { GuideActionPolicy.isReopening(clicks, approved: approved) }
+        XCTAssertTrue(isKept(["更多"], ["更多"]))
+        // 子菜单要点两下，头一下不能就作废了。
+        XCTAssertTrue(isKept(["右键 行甲"], ["右键 行甲", "移到 ▸"]))
+        XCTAssertTrue(isKept(["右键 行甲", "移到 ▸"], ["右键 行甲", "移到 ▸"]))
+        // 「下一条」「行乙」之后再打开同一个「更多」，管的就是另一条了。
+        for other in ["下一条", "行乙", "右键 行乙"] { XCTAssertFalse(isKept([other], ["更多"]), other) }
+        XCTAssertFalse(isKept(["右键 行甲", "复制到 ▸"], ["右键 行甲", "移到 ▸"]))
+        XCTAssertFalse(isKept(["更多", "移到 ▸"], ["更多"]))
+        // 做的不是点击，或者许可不是菜单里那一项的。
+        XCTAssertFalse(isKept([], ["更多"]))
+        XCTAssertFalse(isKept(["更多"], []))
+        XCTAssertFalse(isKept([], []))
+    }
+
+    /// 「允许这一次」什么时候还算数：两分钟内、同一条打开菜单的路、用户答完没在这个 App 里动过手。
+    func testAnApprovalInHand() {
+        let at = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let approval = GuideApproval(client: "a", pid: 7, path: ["更多"], at: at)
+        func isValid(_ path: [String]? = ["更多"], press: TimeInterval? = nil, after: TimeInterval = 60) -> Bool {
+            approval.isValid(path: path, lastPress: press.map(at.addingTimeInterval), now: at.addingTimeInterval(after))
+        }
+        XCTAssertTrue(isValid())
+        XCTAssertTrue(isValid(after: 119))
+        XCTAssertFalse(isValid(after: 120))
+        // 答之前按的不算，答之后按的才算。
+        XCTAssertTrue(isValid(press: -5))
+        XCTAssertFalse(isValid(press: 0.5))
+        // 换了别的菜单、不是我们点开的菜单。
+        XCTAssertFalse(isValid(["文件"]))
+        XCTAssertFalse(isValid([]))
+        XCTAssertFalse(isValid(nil))
+        XCTAssertFalse(GuideApproval(client: "a", pid: 7, path: [], at: at).isValid(path: nil, lastPress: nil, now: at))
+
+        // 又做成了一个动作。
+        XCTAssertTrue(approval.survives(clicks: ["更多"], client: "a", pid: 7))
+        XCTAssertFalse(approval.survives(clicks: ["下一条"], client: "a", pid: 7))
+        XCTAssertFalse(approval.survives(clicks: [], client: "a", pid: 7))
+        // 自己去别的 App 里做了事，或者别的 AI 动了同一个 App：作废。别的 AI 在别的 App 里做的不相干。
+        XCTAssertFalse(approval.survives(clicks: ["下一条"], client: "a", pid: 8))
+        XCTAssertFalse(approval.survives(clicks: ["下一条"], client: "b", pid: 7))
+        XCTAssertTrue(approval.survives(clicks: ["下一条"], client: "b", pid: 8))
+    }
+
+    /// 数和符号自己会变，只比字；字变了就是换了地方。
+    func testWindowTitleThatKeepsChanging() {
+        for (a, b) in [("收件箱 – 12 封未读", "收件箱 – 1,011 封未读"), ("收件箱 – 12 封邮件，3 封未读", "收件箱 – 13 封邮件，4 封未读"), ("微信 (3)", "微信"),
+                       ("专注 24:59", "专注 24:58"), ("⠋ 编译", "⠙ 编译"), ("● 草稿", "草稿"), ("Inbox – 2 unread", "Inbox – 12 unread")] {
+            XCTAssertEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b))
+        }
+        for (a, b) in [("收件箱 – 12 封未读", "草稿 – 12 封未读"), ("收件箱 – 谷歌", "收件箱 – 苹果"), ("Inbox", "Outbox"), ("资料", "资料 – 已锁定"), ("下载", "")] {
+            XCTAssertNotEqual(GuideText.steadyTitle(a), GuideText.steadyTitle(b), a)
+        }
+    }
+
+    /// 右键点文件只会弹出菜单，文件名里有「付款」也不用问；按钮、菜单项用右键也可能触发。
+    func testRightClickOnAFile() {
+        for role in ["AXRow", "AXCell", "AXGroup", "AXImage", "AXStaticText"] {
+            XCTAssertEqual(GuideActionPolicy.click(name: "付款单.pdf", role: role, right: true), .allowed, role)
+            XCTAssertEqual(GuideActionPolicy.click(name: "付款单.pdf", role: role), .confirm, role)
+        }
+        for role in ["AXButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink", ""] {
+            XCTAssertEqual(GuideActionPolicy.click(name: "付款", role: role, right: true), .confirm, role)
+        }
+    }
+
     func testRowMerge() {
         func part(_ role: String, _ name: String?, _ value: String? = nil) -> GuideElement { GuideElement(role: role, name: name, value: value, frameCG: .zero) }
         func merge(_ parts: [GuideElement], selected: Bool = false) -> [String?]? { GuideRow.merge(parts, selected: selected).map { [$0.name, $0.value] } }

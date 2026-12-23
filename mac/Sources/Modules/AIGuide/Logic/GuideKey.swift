@@ -16,6 +16,9 @@ struct GuideKey: Equatable {
     /// 单独按下去会打出一个字的键。
     var isCharacter: Bool { !hasModifier && name.count == 1 }
 
+    /// ⌘⌫、⌥⌘⌫（访达里是立即删除）管的是列表里选中的。带 ⇧、⌃ 的是别的：访达的 ⇧⌘⌫ 是清倒废纸篓。
+    var actsOnSelection: Bool { command && !shift && !control && name == "delete" }
+
     var text: String {
         ([control ? "ctrl" : nil, option ? "opt" : nil, shift ? "shift" : nil, command ? "cmd" : nil].compactMap { $0 } + [name])
             .joined(separator: "+")

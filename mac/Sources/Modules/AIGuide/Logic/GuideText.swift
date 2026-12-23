@@ -21,6 +21,10 @@ enum GuideText {
         return joined.count <= limit ? joined : String(joined.prefix(limit - 1)) + "…"
     }
 
+    /// 比较前后两次窗口标题用：只比字。数和符号自己会变（未读数、倒计时、转圈的点），一起比就会一直重问、永远做不成。
+    /// 用户自己翻到「第 4 页」的，点过鼠标、按过键，许可本来就作废了（`GuideApproval`）。
+    static func steadyTitle(_ title: String) -> String { title.filter(\.isLetter) }
+
     struct Snapshot {
         var id: Int
         var app: String

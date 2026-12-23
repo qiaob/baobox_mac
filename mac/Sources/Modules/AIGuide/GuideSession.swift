@@ -23,6 +23,10 @@ final class GuideSession {
     private var ring: GuideRingWindow?
     private var monitors: [Any] = []
     private var lastUserInput = Date.distantPast
+    /// 用户上一次在每个 App 里点鼠标、按键的时间。只在 `listen` 的那段时间里靠得住。
+    private var presses: [pid_t: Date] = [:]
+    /// 状态条收起了，也听到这个时候。
+    private var listenUntil = Date.distantPast
     private var endWork: DispatchWorkItem?
 
     private init() {}
@@ -46,8 +50,7 @@ final class GuideSession {
         hideRing()
         pill?.close()
         pill = nil
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors = []
+        stopMonitors()
     }
 
     /// 只收掉这个客户端的。
@@ -82,6 +85,29 @@ final class GuideSession {
         return true
     }
 
+    /// 手里有用户的许可：从现在起听这么久，看用户自己有没有在那个 App 里动手。系统只说得出上次点击在多久以前，说不出点在谁那里。
+    func listen(for seconds: TimeInterval) {
+        if monitors.isEmpty { startMonitors() }
+        listenUntil = Date().addingTimeInterval(seconds)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.1) { MainActor.assumeIsolated { GuideSession.shared.stopMonitors() } }
+    }
+
+    func lastPress(in pid: pid_t) -> Date? { presses[pid] }
+
+    /// 用户在这之后点过鼠标、按过键。直接问系统：监听在状态条收起后就停了，弹窗可以等更久。
+    static func userPressed(since date: Date) -> Bool {
+        // 我们自己刚点的那一下，系统记的时间会晚一点点。
+        let span = Date().timeIntervalSince(date) - 0.3
+        return [CGEventType.leftMouseDown, .rightMouseDown, .keyDown].contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < span }
+    }
+
+    private func stopMonitors() {
+        guard client == nil, Date() >= listenUntil else { return }
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        presses = [:]
+    }
+
     private func startMonitors() {
         // 监听开始之前的那一下也算：取各类输入里最近的一次。
         let idle = [CGEventType.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
@@ -102,6 +128,20 @@ final class GuideSession {
         if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier) { return }
         lastUserInput = Date()
         if event.type == .keyDown, event.keyCode == 53 { stopByUser() }
+        if [.leftMouseDown, .rightMouseDown, .keyDown].contains(event.type), let pid = Self.target(of: event) { presses[pid] = lastUserInput }
+    }
+
+    /// 这一下是给哪个 App 的；nil = 不算在谁头上。
+    private static func target(of event: NSEvent) -> pid_t? {
+        // Baobox 自己的窗口。和授权弹窗、状态条一样高的不算：点「允许」不是在动哪个 App 里的东西。
+        if let window = event.window { return window.level.rawValue < NSWindow.Level.screenSaver.rawValue ? AIGuideService.ownPID : nil }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // ⌘Tab 是要换到别的 App 去，不是在这个 App 里动手。
+        if event.type == .keyDown { return Int(event.keyCode) == kVK_Tab && event.modifierFlags.contains(.command) ? nil : front }
+        let number = NSWindow.windowNumber(at: event.locationInWindow, belowWindowWithWindowNumber: 0)
+        guard let window = WindowReader.screenWindows().first(where: { $0.id == number }) else { return front }
+        // 菜单栏是系统的窗口，里面的菜单是最前面那个 App 的。
+        return window.layer == Int(CGWindowLevelForKey(.mainMenuWindow)) ? front : window.pid
     }
 
     // MARK: - 圈

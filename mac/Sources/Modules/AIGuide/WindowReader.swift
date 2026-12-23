@@ -144,19 +144,22 @@ enum WindowReader {
             let onScreen = screenWindows().contains { $0.pid == pid && $0.layer == 0 && (windowID == nil || $0.id == windowID) }
             throw onScreen ? Failure.unreadable : Failure.noWindow
         }
-        var walker = Walker(window: chosen.window.frame, query: query)
-        walker.walk(chosen.handle)
+        // 展开着的菜单先读，时间另算：它可能挂在窗口很深的地方，窗口读得慢时（访达的分栏视图）曾经整个漏掉。
+        var start = Walker(window: chosen.window.frame, query: query)
+        for menu in openMenus(pid: pid, app: app) { start.walk(menu, inMenu: true) }
+        func walked() -> Walker {
+            var walker = start
+            walker.restart()
+            walker.walk(chosen.handle)
+            return walker
+        }
+        var walker = walked()
         // Electron 类 App 可能要先打开这个开关才给网页内容；只在几乎什么都没读到时试一次，开了就留着（关掉元素句柄会失效）。
         if walker.webAreas == 0, walker.found < 10,
            AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
             Thread.sleep(forTimeInterval: 1)
-            var second = Walker(window: chosen.window.frame, query: query)
-            second.walk(chosen.handle)
+            let second = walked()
             if second.found > walker.found { walker = second }
-        }
-        // 右键菜单这类直接挂在 App 下面的展开菜单。
-        for child in elements(copy(app, kAXChildrenAttribute)) where string(copy(child, kAXRoleAttribute)) == "AXMenu" {
-            walker.walk(child, inMenu: true)
         }
         let menus = scanMenuBar(app, into: &walker)
         var answer = ScreenshotAnswer.allowed
@@ -171,6 +174,36 @@ enum WindowReader {
                     otherWindows: windows.filter { $0.window.id != chosen.window.id }
                         .map { ($0.window.id, string(copy($0.handle, kAXTitleAttribute))) },
                     pictureWindows: pictureWindows(chosen.window.id), hiddenRows: walker.hiddenRows)
+    }
+
+    /// 展开着的菜单各是一扇小窗。
+    static func menuWindows(pid: pid_t) -> [ScreenWindow] {
+        screenWindows().filter { $0.pid == pid && $0.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+    }
+
+    /// 展开着的菜单，最外面那层。菜单栏里的不算，`scanMenuBar` 会读；网页自己画的也不算。
+    private static func openMenus(pid: pid_t, app: AXUIElement) -> [AXUIElement] {
+        var menus = elements(copy(app, kAXChildrenAttribute)).filter { string(copy($0, kAXRoleAttribute)) == kAXMenuRole as String }
+        // 从小窗上的一点往外找。顶上可能是一排图标（访达），那里读到的是底下的东西：多试几处。
+        for window in menuWindows(pid: pid) {
+            for part in [0.5, 0.3, 0.7, 0.9] {
+                guard let menu = handle(at: CGPoint(x: window.frame.midX, y: window.frame.minY + window.frame.height * part), pid: pid).flatMap(outermostMenu) else { continue }
+                if !menus.contains(where: { CFEqual($0, menu) }) { menus.append(menu) }
+                break
+            }
+        }
+        return menus
+    }
+
+    private static func outermostMenu(_ handle: AXUIElement) -> AXUIElement? {
+        var current: AXUIElement? = handle, menu: AXUIElement?
+        for _ in 0..<12 {
+            guard let node = current, let role = string(copy(node, kAXRoleAttribute)) else { break }
+            if role == kAXMenuBarItemRole as String { return nil }
+            if role == kAXMenuRole as String { menu = node } else if menu != nil, role != kAXMenuItemRole as String { break }
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return menu.flatMap { isInWeb($0) ? nil : $0 }
     }
 
     /// 只找密码框，别的都不看，所以能走得比清单远得多。找到才不给画面；页面太大没走完就放行：密码框在画面上只显示圆点。
@@ -191,7 +224,8 @@ enum WindowReader {
     private struct Walker {
         let window: CGRect
         let query: String
-        let deadline: Date
+        var deadline = Date.distantPast
+        var limit = 0
         /// 读到的元素数，不管合不合过滤词。
         var found = 0
         var items: [Item] = []
@@ -208,7 +242,13 @@ enum WindowReader {
         init(window: CGRect, query: String) {
             self.window = window
             self.query = query
+            restart()
+        }
+
+        /// 时间和个数从头算，读到的留着。
+        mutating func restart() {
             deadline = Date().addingTimeInterval(query.isEmpty ? WindowReader.scanTime : WindowReader.queryScanTime)
+            (nodes, found, limit) = (0, 0, items.count + WindowReader.maxElements)
         }
 
         mutating func walk(_ root: AXUIElement, inMenu: Bool = false, inWeb: Bool = false) {
@@ -217,7 +257,7 @@ enum WindowReader {
 
         /// 返回子树里的文字，给没有名字的按钮当名字。
         private mutating func visit(_ handle: AXUIElement, depth: Int, clip: CGRect, inMenu: Bool, inWeb: Bool, insideControl: Bool, spoken: String = "") -> [String] {
-            guard depth <= WindowReader.maxDepth, nodes < WindowReader.maxNodes, items.count < WindowReader.maxElements, Date() < deadline else {
+            guard depth <= WindowReader.maxDepth, nodes < WindowReader.maxNodes, items.count < limit, Date() < deadline else {
                 truncated = true
                 return []
             }
@@ -399,6 +439,122 @@ enum WindowReader {
         return walker.items.first { CFEqual($0.handle, item.handle) }?.element
     }
 
+    // MARK: - 选中了谁
+
+    /// 键盘焦点所在的元素。光标在文字里（正在改名、写邮件）时是 nil：那时 ⌘⌫、「删除」管的是字。
+    /// 菜单开着时系统只说「在 App 上」，给打开它之前的那个（`before`）。
+    static func listFocus(pid: pid_t, before: AXUIElement? = nil) -> AXUIElement? {
+        let focus = element(copy(application(pid), kAXFocusedUIElementAttribute)), role = focus.flatMap { string(copy($0, kAXRoleAttribute)) }
+        if [nil, kAXApplicationRole, kAXMenuRole, kAXMenuItemRole].contains(role) { return menuWindows(pid: pid).isEmpty ? nil : before }
+        return TextInsertionPolicy.textRoles.contains(role ?? "") ? nil : focus
+    }
+
+    /// `handle` 所在的列表选中了哪几项。说不准的是 nil：不在列表里、列表不报、在网页里，或者它只报看得见的、看得见的又一个都没选。
+    static func selection(around handle: AXUIElement) -> GuideSelection? {
+        guard let list = list(around: handle), list.isWhole || !list.selected.isEmpty else { return nil }
+        return named(list.selected, list.isWhole ? .all : .visible, in: list)
+    }
+
+    /// 右键点的 `handle` 在哪一项里：那一项是选中的之一，菜单管的就是选中的那几项，不然只是它（访达实测）。不在列表里的是 nil。
+    static func rightClicked(_ handle: AXUIElement) -> GuideSelection? {
+        guard let list = list(around: handle), let item = list.item else { return nil }
+        guard list.selected.contains(where: { one in list.path.contains { CFEqual($0, one) } }) else { return named([item], .clicked, in: list) }
+        return named(list.selected, list.isWhole ? .all : .visible, in: list)
+    }
+
+    /// `handle` 在列表的哪一项里，不管选中了谁：每一行都有的「⋯」管的是它那一行。
+    static func row(around handle: AXUIElement) -> GuideSelection? {
+        list(around: handle).flatMap { list in list.item.map { named([$0], .clicked, in: list) } }
+    }
+
+    private static func named(_ items: [AXUIElement], _ kind: GuideSelection.Kind, in list: List) -> GuideSelection {
+        let first = items.prefix(GuideSelection.maxShown), origin = frame(of: list.handle)?.origin ?? .zero
+        let places = (first + items.dropFirst(first.count).suffix(1)).map { item -> String in
+            // SwiftUI 的列表只报露出来的那块在哪，滚一下位置就变：有行号的认行号。
+            if string(copy(item, kAXRoleAttribute)) == kAXRowRole, let index = copy(item, kAXIndexAttribute) as? Int { return "\(index)" }
+            return frame(of: item).map { "\(Int(($0.minX - origin.x).rounded())),\(Int(($0.minY - origin.y).rounded()))" } ?? ""
+        }
+        return GuideSelection(kind: kind, names: first.map(title), count: items.count, places: places)
+    }
+
+    private struct List {
+        let handle: AXUIElement
+        let selected: [AXUIElement]
+        /// 从点的那个元素往外，到列表为止。
+        let path: [AXUIElement]
+        /// 其中的哪一层是列表里的一项；点在列表自己身上（空白处、图标之间）时是 nil。
+        let item: AXUIElement?
+        /// 选中的都报了。
+        let isWhole: Bool
+    }
+
+    /// 往外找最近的、报选中了谁的列表。网页自己画的选中多半不报，不看。
+    private static func list(around handle: AXUIElement) -> List? {
+        guard !isInWeb(handle) else { return nil }
+        var current: AXUIElement? = handle, path: [AXUIElement] = [], item: AXUIElement?, isInside = false
+        for _ in 0..<10 {
+            guard let node = current, let role = string(copy(node, kAXRoleAttribute)) else { return nil }
+            let isTable = role == "AXOutline" || role == "AXTable", isList = isTable || role == "AXList"
+            // 列表套列表（访达的图标视图、画廊）：最里面那层的才是一项，报选中的是外面那层。
+            if isList, !isInside { (item, isInside) = (path.last, true) }
+            // 访达的桌面是一个 AXGroup。Chromium 的外框、按钮组也是，不是列表也报「选中 0 项」：能改选中的才算列表。
+            if isList || role == "AXGroup",
+               let selected = (copy(node, kAXSelectedRowsAttribute) ?? copy(node, kAXSelectedChildrenAttribute)) as? [AXUIElement],
+               isList || !selected.isEmpty || isSettable(node, kAXSelectedChildrenAttribute) {
+                // 表格软件选中的是格子、整列，行是空的：不等于什么都没选。
+                if isTable, selected.isEmpty, [kAXSelectedCellsAttribute, kAXSelectedColumnsAttribute].contains(where: { !elements(copy(node, $0)).isEmpty }) { return nil }
+                return List(handle: node, selected: selected, path: path, item: isInside ? item : path.last, isWhole: isTable || reportsAll(node))
+            }
+            path.append(node)
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return nil
+    }
+
+    private static func isSettable(_ handle: AXUIElement, _ attribute: String) -> Bool {
+        var settable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(handle, attribute as CFString, &settable) == .success && settable.boolValue
+    }
+
+    /// 图标、缩略图只报看得见的那些（NSCollectionView）：整个都在眼前，才算报全了。访达的分栏（NSBrowser）看不见的也报。
+    private static func reportsAll(_ list: AXUIElement) -> Bool {
+        if ancestor(of: list, role: kAXBrowserRole) != nil { return true }
+        guard let frame = frame(of: list), let area = ancestor(of: list, role: kAXScrollAreaRole).flatMap(frame(of:)) else { return false }
+        return area.insetBy(dx: -1, dy: -1).contains(frame)
+    }
+
+    /// 列表里的一项叫什么：头一个有字的格子里的字（访达是文件名；邮件只有一格，是发件人、时间、标题）。没有字就看图片叫什么（访达的画廊）。
+    private static func title(ofItem handle: AXUIElement) -> String? {
+        var budget = 80
+        func words(_ handle: AXUIElement, _ roles: Set<String>, _ depth: Int = 0) -> [String] {
+            budget -= 1
+            guard depth < 6, budget > 0, let node = Node(handle), !node.secure else { return [] }
+            guard roles.contains(node.role) else { return node.children.flatMap { words($0, roles, depth + 1) } }
+            return [TextInsertionPolicy.textRoles.contains(node.role) ? node.value ?? node.name : node.name ?? node.value].compactMap { $0 }
+        }
+        guard let node = Node(handle) else { return nil }
+        for roles in [TextInsertionPolicy.textRoles.union(["AXStaticText"]), ["AXImage"]] {
+            for cell in node.role == "AXRow" ? node.children : [handle] {
+                let found = words(cell, roles)
+                if !found.isEmpty { return GuideText.oneLine(found.joined(separator: " · "), limit: GuideText.maxValueLength) }
+            }
+        }
+        return node.name
+    }
+
+    static func isInToolbar(_ handle: AXUIElement) -> Bool { ancestor(of: handle, role: kAXToolbarRole) != nil }
+
+    /// 往外几层里头一个是这种类型的。
+    private static func ancestor(of handle: AXUIElement, role: String) -> AXUIElement? {
+        var current = element(copy(handle, kAXParentAttribute))
+        for _ in 0..<8 {
+            guard let node = current else { return nil }
+            if string(copy(node, kAXRoleAttribute)) == role { return node }
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return nil
+    }
+
     static func window(of element: AXUIElement) -> AXUIElement? { self.element(copy(element, kAXWindowAttribute)) }
 
     /// 这个 App 最前面的窗口。
@@ -416,11 +572,16 @@ enum WindowReader {
         readableWindows(pid: pid, app: application(pid)).first { $0.window.frame.contains(point) }?.window.id
     }
 
+    /// 这个点上最里面的元素。
+    static func handle(at point: CGPoint, pid: pid_t) -> AXUIElement? {
+        var found: AXUIElement?
+        return AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &found) == .success ? found : nil
+    }
+
     /// 这个点上的东西叫什么：它自己没名字就看外面几层。
     /// 点下去触发的常是外面那层（图标外面的「删除」链接），所以撤不回来的名字优先。
     static func name(at point: CGPoint, pid: pid_t) -> (name: String?, role: String) {
-        var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(application(pid), Float(point.x), Float(point.y), &found) == .success else { return (nil, "") }
+        var found = handle(at: point, pid: pid)
         var first: (name: String?, role: String) = (nil, ""), risky: (name: String?, role: String)?
         for level in 0..<8 {
             guard let handle = found, let node = Node(handle), node.role != "AXWebArea", node.role != kAXWindowRole as String else { break }
@@ -467,7 +628,7 @@ enum WindowReader {
         element(copy(application(pid), kAXFocusedUIElementAttribute)).map(isInWeb) ?? false
     }
 
-    private static func isInWeb(_ handle: AXUIElement) -> Bool {
+    static func isInWeb(_ handle: AXUIElement) -> Bool {
         var node: AXUIElement? = handle
         for _ in 0..<60 {
             guard let current = node else { return false }
@@ -690,6 +851,42 @@ enum WindowReader {
             }
             frame = WindowReader.rect(position: values[5], size: values[6])
         }
+    }
+
+    /// 展开着的菜单里的一项。
+    struct MenuEntry {
+        let name: String?
+        /// 连上前面几层：「删除 ▸ 行」光看「行」，看不出是要删东西。
+        let fullName: String?
+        /// 在第几层，最外面是 1。
+        let level: Int
+        let hasSubmenu: Bool
+    }
+
+    static func menuEntry(_ handle: AXUIElement) -> MenuEntry {
+        let name = Node(handle)?.name
+        var names = [name].compactMap { $0 }, level = 1, current = element(copy(handle, kAXParentAttribute))
+        for _ in 0..<12 {
+            guard let node = current, let role = string(copy(node, kAXRoleAttribute)), role == kAXMenuRole as String || role == kAXMenuItemRole as String else { break }
+            if role == kAXMenuItemRole as String {
+                level += 1
+                if let title = string(copy(node, kAXTitleAttribute)), !title.isEmpty { names.insert(title, at: 0) }
+            }
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return MenuEntry(name: name, fullName: names.isEmpty ? nil : names.joined(separator: " ▸ "), level: level,
+                         hasSubmenu: elements(copy(handle, kAXChildrenAttribute)).contains { string(copy($0, kAXRoleAttribute)) == kAXMenuRole as String })
+    }
+
+    /// 这个点上是菜单里的哪一项。网页自己画的菜单也叫 AXMenuItem，但点「允许」不会让它收起，当普通元素：nil。
+    static func menuEntry(at point: CGPoint, pid: pid_t) -> MenuEntry? {
+        var current = handle(at: point, pid: pid)
+        for _ in 0..<4 {
+            guard let node = current, let role = string(copy(node, kAXRoleAttribute)), role != kAXMenuRole as String else { return nil }
+            if role == kAXMenuItemRole as String { return isInWeb(node) ? nil : menuEntry(node) }
+            current = element(copy(node, kAXParentAttribute))
+        }
+        return nil
     }
 
     static func canPress(_ handle: AXUIElement) -> Bool {

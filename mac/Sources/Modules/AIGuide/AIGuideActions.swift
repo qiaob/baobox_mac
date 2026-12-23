@@ -33,6 +33,34 @@ extension AIGuideService {
         let icon: NSImage?
     }
 
+    /// 点的那一下要是打开了菜单，里面的东西管的是谁。
+    struct MenuOrigin {
+        let pid: pid_t
+        /// 点的那个元素；按坐标点、那里读不出来时是 nil。
+        let clicked: AXUIElement?
+        let isRight: Bool
+        /// 打开之前的键盘焦点（光标在文字里时是 nil）。
+        let focus: AXUIElement?
+        /// 右键、菜单栏、工具栏：管的是谁说得准，可以写进弹窗。内容里的「⋯」说不准：不写，许可照样绑住。
+        let isSure: Bool
+        /// 点了哪几下打开的（有子菜单的不止一下）。
+        var path: [String]
+        var openedAt = Date()
+        /// 点之前就开着的菜单，和它是怎么打开的。只看菜单栏、工具栏里的：右键总会换成新菜单，内容里的「⋯」本来就不写管的是谁。
+        var openBefore: Set<String> = []
+        var earlier: [MenuOrigin] = []
+    }
+
+    /// 点开着的菜单里的一项，动的是谁。
+    private struct MenuTarget {
+        /// 写进弹窗的。
+        var note = ""
+        /// 绑住许可，换了就得重新问；不写进弹窗的也绑。
+        var key = "unknown"
+        /// 点了哪几下才看得到这一项。nil = 不是我们点开的，许可不留到下一次。
+        var path: [String]?
+    }
+
     private struct Stop: Error { let message: String }
     private static func stop(_ text: String) -> Stop { Stop(message: text) }
 
@@ -43,7 +71,7 @@ extension AIGuideService {
         guard Permissions.hasAccessibility else { return .error("Baobox has no \(Permissions.accessibilityName) permission.") }
         guard actingClient == nil else { return .error("Another action is still running. Do one action at a time.") }
         actingClient = client
-        usedApproval = false
+        usedApproval = nil
         defer {
             actingClient = nil
             GuideSession.shared.hideRing()
@@ -81,25 +109,41 @@ extension AIGuideService {
         let subject = try subject(of: id, client)
         try await permit(subject, client, generation)
         let element = try await liveElement(subject)
-        let label = element.name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickUnnamed")
-        try await check(GuideActionPolicy.click(name: element.name, role: element.role), label, subject, client, generation)
-        let rect = try await approach(subject, client, generation)
         let handle = try self.handle(subject), inWeb = subject.item?.inWeb == true
+        var entry: WindowReader.MenuEntry?, target: MenuTarget?
+        if element.place == .openMenu {
+            // 答晚了，菜单已经收起，有的 App 还报得出原来那一项：先说清楚，别再问一遍。
+            _ = try rect(await GuideOverlay.look(.element(handle, place: .openMenu, clip: nil), pid: subject.pid, windowID: subject.windowID ?? 0), subject)
+            let found = await Self.touching(subject.pid) { WindowReader.menuEntry(handle) }
+            (entry, target) = (found, await menuTarget(found, subject))
+        }
+        let name = entry?.fullName ?? element.name
+        let label = (name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickUnnamed")) + (target?.note ?? "")
+        // 打开子菜单不算动手，点里面那项时再问。这时问的话菜单会收起，永远点不到里面。
+        if entry?.hasSubmenu != true {
+            try await check(GuideActionPolicy.click(name: name, role: element.role, right: arguments.right), label, subject, client, generation, menu: target)
+        }
+        let rect = try await approach(subject, client, generation)
         var point = CGPoint(x: rect.midX, y: rect.midY)
         // 一整行、一整块：正中间可能是里面的「删除」。
         if ["AXGroup", "AXRow", "AXCell", "AXLink"].contains(element.role) {
             let pid = subject.pid, middle = point
             let inner = await Self.touching(pid) { WindowReader.name(at: middle, pid: pid) }
-            if let name = inner.name, name != element.name, Self.verdict(inner) == .confirm {
+            if let name = inner.name, name != element.name, Self.verdict(inner, right: arguments.right) == .confirm {
                 try await check(.confirm, L("aiguide.log.click \(name)"), subject, client, generation)
                 point = try await approach(subject, client, generation).center
             }
         }
         let watch = try await watch(arguments.region, subject, client, generation)
+        let mark = Self.mark(point, element.name, arguments, subject)
+        let menu: MenuOrigin?
+        if let entry { menu = await submenu(entry, mark, subject.pid) } else {
+            menu = await opening(handle, mark, inBar: element.place == .menuBar, right: arguments.right, pid: subject.pid)
+        }
         try ready(subject, client, generation)
         if let seconds = arguments.hold {
             try await hold(at: point, to: nil, seconds: seconds, subject, client, generation) { [point] in GuideInput.hits(point, handle) }
-            return await finish("held for \(seconds) s", label, subject, client, generation, watch: watch)
+            return await finish("held for \(seconds) s", label, subject, client, generation, menu: menu, watch: watch)
         }
         let isOwn = subject.pid == Self.ownPID
         let done = await Self.touching(subject.pid) { [point] () -> Bool in
@@ -111,36 +155,109 @@ extension AIGuideService {
             return true
         }
         guard done else { throw Self.stop("not_visible: something else is covering the element. Look again.") }
-        // 开菜单不算「做过别的」：菜单里要确认的那一项，用户去点「允许」时菜单会收起，得重开。
-        let place = subject.item?.element.place
-        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right || place == .menuBar || place == .openMenu, watch: watch)
+        return await finish("clicked", label, subject, client, generation, menu: menu, watch: watch)
+    }
+
+    /// 这一下要是打开了菜单，管的是谁：右键点的那一项，不然是键盘焦点所在的列表。菜单一开系统就不报焦点了，要在点之前看。
+    /// 哪种按钮会弹菜单认不准（自己画的「更多」只是普通按钮），每一下都记。
+    private func opening(_ handle: AXUIElement?, _ mark: String, inBar: Bool = false, right: Bool, pid: pid_t) async -> MenuOrigin {
+        var earlier = await ownMenu(pid)
+        earlier?.earlier = []
+        return await Self.touching(pid) { [earlier] in
+            let isBar = !right && (inBar || handle.map(WindowReader.isInToolbar) == true)
+            // 从一个菜单换到另一个：焦点还是打开头一个之前的那个。
+            return MenuOrigin(pid: pid, clicked: handle, isRight: right, focus: WindowReader.listFocus(pid: pid, before: earlier?.focus),
+                              isSure: right || isBar, path: [mark], openBefore: isBar ? Self.openMenus(pid) : [], earlier: earlier.map { [$0] } ?? [])
+        }
+    }
+
+    /// 在菜单里点了一项：后面还有一层就还是这个菜单，不然它已经收起了。先前翻过的别的子菜单不留。
+    private func submenu(_ entry: WindowReader.MenuEntry, _ mark: String, _ pid: pid_t) async -> MenuOrigin? {
+        guard entry.hasSubmenu, var menu = await ownMenu(pid) else { return nil }
+        menu.path = menu.path.prefix(entry.level) + [mark]
+        return menu
+    }
+
+    /// 点的是什么、在哪、怎么点的。
+    private static func mark(_ point: CGPoint, _ name: String?, _ arguments: ClickArguments, _ subject: Subject) -> String {
+        "\(subject.windowID ?? 0) \(point) \(arguments.right) \(arguments.double) \(arguments.hold ?? 0) \(name ?? "")"
+    }
+
+    /// 我们打开的那个菜单。用户之后点过、按过键，它就已经收起了：现在开着的是用户自己打开的，管的是谁不知道。
+    private func ownMenu(_ pid: pid_t) async -> MenuOrigin? {
+        guard let menu = menuOrigin, menu.pid == pid, !GuideSession.userPressed(since: menu.openedAt) else { return nil }
+        guard !menu.openBefore.isEmpty else { return menu }
+        // 没有新的菜单，之前那个还开着：这一下没起作用（访达开着右键菜单时，工具栏上的按钮按不动），管的还是原来的。
+        let open = await Self.touching(pid) { Self.openMenus(pid) }
+        return !open.isEmpty && open.isSubset(of: menu.openBefore) ? menu.earlier.first : menu
+    }
+
+    /// 此刻开着的菜单。光认小窗的编号不够：从「编辑」换到「文件」，访达用的是同一扇（实测），所以连位置一起。
+    private nonisolated static func openMenus(_ pid: pid_t) -> Set<String> {
+        Set(WindowReader.menuWindows(pid: pid).map { "\($0.id) \($0.frame.origin)" })
+    }
+
+    private func menuTarget(_ entry: WindowReader.MenuEntry, _ subject: Subject) async -> MenuTarget {
+        guard let menu = await ownMenu(subject.pid) else { return MenuTarget() }
+        let (clicked, chosen) = await Self.touching(menu.pid) {
+            // 每一行都有的「⋯」，管的是它那一行。
+            (menu.clicked.flatMap(menu.isRight ? WindowReader.rightClicked : WindowReader.row(around:)),
+             menu.isRight ? nil : menu.focus.flatMap(WindowReader.selection(around:)))
+        }
+        let who = menu.isRight || !menu.isSure ? clicked : chosen
+        let isNamed = menu.isSure && entry.level == 1 && GuideActionPolicy.actsOnSelection(menuItem: entry.name ?? "")
+        return MenuTarget(note: isNamed ? who.map(Self.note) ?? "" : "", key: "\(clicked?.key ?? "") \(chosen?.key ?? "")",
+                          path: Array(menu.path.prefix(entry.level)))
+    }
+
+    /// 写在动作后面：「（选中的是「资料01.txt」、「资料02.txt」等 5 项）」。
+    static func note(_ selection: GuideSelection) -> String {
+        let shown = selection.shown, count = selection.count
+        // 只有一项又读不出名字、什么都没选：没什么可写的。
+        guard !shown.isEmpty || count > 1 else { return "" }
+        var who = shown.map { L("aiguide.selection.name \($0)") }.joined(separator: L("aiguide.selection.separator"))
+        if shown.isEmpty {
+            who = L("aiguide.selection.count \(count)")
+        } else if count > shown.count {
+            who = L("aiguide.selection.more \(who) \(count)")
+        }
+        switch selection.kind {
+        case .all: return L("aiguide.selection.all \(who)")
+        case .visible: return L("aiguide.selection.visible \(who)")
+        case .clicked: return L("aiguide.selection.clicked \(who)")
+        }
     }
 
     /// 画出来的东西（游戏棋盘、图表）没有元素，按坐标点。那里要是有个叫「删除」的，照样先问。
     private func clickSpot(_ window: Int, _ spot: CGPoint, _ arguments: ClickArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
-        let subject = try spotSubject(window, spot, client)
+        let subject = try spotSubject(window, spot, client), pid = subject.pid
         try await permit(subject, client, generation)
-        let pid = subject.pid
         var point = try await approach(subject, client, generation).center
         let target = point
-        let found = await Self.touching(pid) { WindowReader.name(at: target, pid: pid) }
-        let label = found.name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickSpot \(Int(spot.x)) \(Int(spot.y))")
-        let verdict = Self.verdict(found)
-        if verdict != .allowed {
-            try await check(verdict, label, subject, client, generation)
+        let (found, entry) = await Self.touching(pid) { (WindowReader.name(at: target, pid: pid), WindowReader.menuEntry(at: target, pid: pid)) }
+        var item: MenuTarget?
+        if let entry { item = await menuTarget(entry, subject) }
+        let name = entry?.fullName ?? found.name
+        let label = (name.map { L("aiguide.log.click \($0)") } ?? L("aiguide.log.clickSpot \(Int(spot.x)) \(Int(spot.y))")) + (item?.note ?? "")
+        let verdict = Self.verdict((name, entry == nil ? found.role : kAXMenuItemRole as String), right: arguments.right)
+        if verdict != .allowed, entry?.hasSubmenu != true {
+            try await check(verdict, label, subject, client, generation, menu: item)
             point = try await approach(subject, client, generation).center
             // 等用户回答的工夫，那里可能换成了别的。
             let spot = point
             guard await Self.touching(pid, { WindowReader.name(at: spot, pid: pid) }) == found else {
-                throw Self.stop("target_changed: something else is at that spot now. Look again.")
+                throw entry == nil ? Self.stop("target_changed: something else is at that spot now. Look again.") : menuClosed
             }
         }
         let watch = try await watch(arguments.region, subject, client, generation)
+        let final = point, handle = await Self.touching(pid) { WindowReader.handle(at: final, pid: pid) }
+        let mark = Self.mark(final, found.name, arguments, subject)
+        let menu: MenuOrigin?
+        if let entry { menu = await submenu(entry, mark, pid) } else { menu = await opening(handle, mark, right: arguments.right, pid: pid) }
         try ready(subject, client, generation)
-        let final = point
         if let seconds = arguments.hold {
             try await hold(at: final, to: nil, seconds: seconds, subject, client, generation) { GuideInput.hits(final, pid: pid, windowID: window) }
-            return await finish("held for \(seconds) s", label, subject, client, generation, watch: watch)
+            return await finish("held for \(seconds) s", label, subject, client, generation, menu: menu, watch: watch)
         }
         let done = await Self.touching(pid) { () -> Bool in
             guard GuideInput.hits(final, pid: pid, windowID: window) else { return false }
@@ -148,12 +265,12 @@ extension AIGuideService {
             return true
         }
         guard done else { throw Self.stop("not_visible: something else is covering that spot. Look again.") }
-        return await finish("clicked", label, subject, client, generation, opensMenu: arguments.right, watch: watch)
+        return await finish("clicked", label, subject, client, generation, menu: menu, watch: watch)
     }
 
-    private static func verdict(_ found: (name: String?, role: String)) -> GuideActionPolicy.Verdict {
+    private static func verdict(_ found: (name: String?, role: String), right: Bool = false) -> GuideActionPolicy.Verdict {
         guard let name = found.name, GuideActionPolicy.isPressable(name: name, role: found.role) || found.role != "AXStaticText" else { return .allowed }
-        return GuideActionPolicy.click(name: name, role: found.role)
+        return GuideActionPolicy.click(name: name, role: found.role, right: right)
     }
 
     private func spotSubject(_ window: Int, _ spot: CGPoint, _ client: String) throws -> Subject {
@@ -277,7 +394,7 @@ extension AIGuideService {
                 GuideInput.mouse(.leftMouseDragged, at: start)
             }
             GuideInput.mouse(.leftMouseUp, at: start)
-            approvals = [:]
+            dropApprovals(subject, client)
             throw Self.stop("Let go early, back where it started. Look before you try again. \(Self.message(of: error))")
         }
         GuideInput.mouse(.leftMouseUp, at: end ?? start)
@@ -354,7 +471,7 @@ extension AIGuideService {
             } catch let stop as Stop {
                 // 字已经进去了，得说清楚：再打一遍就成了两份。
                 record(L("aiguide.log.type \(arguments.text.count)"), subject, client)
-                approvals = [:]
+                dropApprovals(subject, client)
                 let reason = stop.message.replacingOccurrences(of: ", so nothing was done. Try again in a moment", with: "")
                 throw Self.stop("The text was entered, but return was not pressed. Do not type it again: look, then press return. Reason: \(reason)")
             }
@@ -445,9 +562,19 @@ extension AIGuideService {
             return GuideActionPolicy.press(key, inPassword: inPassword, bundleID: subject.bundleID)
         }
         let all = arguments.keys.map(\.text).joined(separator: " ")
+        var label = L("aiguide.log.press \(all)")
+        // ⌘⌫ 之前先看列表里选中的是谁，弹窗里写上。先把窗口带到前面：读得准，用户也看得到。
+        var asked: (chosen: GuideSelection?, title: String?)
+        if arguments.keys.contains(where: \.actsOnSelection) {
+            try await bringForward(subject, client, generation)
+            try await checkFrontWindow(subject, client)
+            asked = await Self.focusedSelection(pid, before: await ownMenu(pid)?.focus)
+            if let refusal = asked.chosen?.refusal(arguments.keys) { throw Self.stop(refusal) }
+            if let chosen = asked.chosen { label += Self.note(chosen) }
+        }
         // 要问的先问完再开始按：按到一半停下来问，重来时前面的键会重复。
         if arguments.keys.contains(where: { GuideActionPolicy.press($0, inPassword: false, bundleID: subject.bundleID) == .confirm }) {
-            try await check(.confirm, L("aiguide.log.press \(all)"), subject, client, generation)
+            try await check(.confirm, label, subject, client, generation, place: asked.chosen?.key ?? "")
         }
         try await bringForward(subject, client, generation)
         try await checkFrontWindow(subject, client)
@@ -477,6 +604,15 @@ extension AIGuideService {
                     throw Self.stop("\(key.text) would trigger \"\(button)\" here, which the user has to allow first. Press \(key.text) on its own.")
                 }
                 leaving = key.text == "return" ? await leavingPage(subject) : nil
+                // 等用户回答的工夫、前面的键，都可能换掉选中的：和弹窗里写的不一样就不按。弹窗里没写的，这时也不能冒出来一个。
+                // 菜单还开着（没弹窗、没收起）就读不到，也不按：那时按键归菜单管。
+                if key.actsOnSelection {
+                    let now = await Self.focusedSelection(pid)
+                    // 换了文件夹，同一个位置可能是同名的另一个文件：连窗口标题一起比。
+                    guard now.chosen == asked.chosen, now.chosen == nil || now.title == asked.title else {
+                        throw Self.stop("target_changed: the selection is not what it was when the user was asked. Nothing was deleted. Look again.")
+                    }
+                }
                 try ready(subject, client, generation)
                 await Self.touching(pid) { GuideInput.press(key, pid: pid) }
                 pressed.append(key.text)
@@ -484,10 +620,20 @@ extension AIGuideService {
         } catch let stop as Stop where !pressed.isEmpty {
             let done = pressed.joined(separator: " ")
             record(L("aiguide.log.press \(done)"), subject, client)
-            approvals = [:]
+            dropApprovals(subject, client)
             throw Self.stop("Only pressed: \(done). The rest was not pressed. \(stop.message)")
         }
-        return await finish("pressed \(all)", L("aiguide.log.press \(all)"), subject, client, generation, leaving: leaving, watch: watch)
+        return await finish("pressed \(all)", label, subject, client, generation, leaving: leaving, watch: watch)
+    }
+
+    /// 键盘焦点所在的列表里选中的那几项，和窗口标题。`before`：菜单开着的话，打开它之前的焦点。
+    private static func focusedSelection(_ pid: pid_t, before: AXUIElement? = nil) async -> (chosen: GuideSelection?, title: String?) {
+        await touching(pid) { (WindowReader.listFocus(pid: pid, before: before).flatMap(WindowReader.selection(around:)), steadyTitle(pid)) }
+    }
+
+    /// 比较用的窗口标题。右键菜单开着时系统不报焦点在哪扇窗，看最前面那扇。
+    private nonisolated static func steadyTitle(_ pid: pid_t) -> String? {
+        (WindowReader.focusedTitle(pid: pid) ?? WindowReader.frontWindow(pid: pid)?.title).map(GuideText.steadyTitle)
     }
 
     private func scroll(_ arguments: ScrollArguments, _ client: String, _ generation: Int) async throws -> MCPToolResult {
@@ -695,29 +841,34 @@ extension AIGuideService {
     }
 
     /// 撤不回来的动作当场问一次。「允许」留两分钟：答晚了、或同意之后没做成，同样的动作再来时不用再问。
+    /// `menu`：点的是菜单里的一项。
     private func check(_ verdict: GuideActionPolicy.Verdict, _ label: String, _ subject: Subject, _ client: String, _ generation: Int,
-                       place extra: String = "") async throws {
+                       place extra: String = "", menu: MenuTarget? = nil) async throws {
         switch verdict {
         case .allowed: return
         case .forbidden(let reason): throw Self.stop(reason)
         case .confirm: break
         }
         // 带上位置：给这个「删除」的许可不能用到另一个「删除」上。
-        let pid = subject.pid
-        var place = "\(subject.windowID ?? 0) " + (subject.item.map { "\($0.element.frameCG)" } ?? subject.spot.map { "\($0)" } ?? "") + extra
-        // 按键没有位置，认窗口标题：聊天 App 换了会话，标题就变了。
-        if subject.item == nil { place += await Self.touching(pid) { WindowReader.focusedTitle(pid: pid) } ?? "" }
+        let pid = subject.pid, path = menu == nil ? [] : menu?.path
+        var place = "\(subject.windowID ?? 0) " + (subject.item.map { "\($0.element.frameCG)" } ?? subject.spot.map { "\($0)" } ?? "") + (menu?.key ?? extra)
+        // 按键没有位置，菜单的位置不跟着内容变，认窗口标题：聊天 App 换了会话，标题就变了。
+        if subject.item == nil || menu != nil { place += await Self.touching(pid) { Self.steadyTitle(pid) } ?? "" }
         let key = ["confirm", client, subject.bundleID, label, place].joined(separator: "\u{1F}")
         // 读标题的工夫用户可能叫停了：别再弹出来问。
         try stillGoing(client, generation)
-        usedApproval = true
-        if let until = approvals[key], Date() < until { return }
+        if let given = approvals[key], given.isValid(path: path, lastPress: GuideSession.shared.lastPress(in: given.pid)) {
+            usedApproval = min(usedApproval ?? given.at, given.at)
+            return
+        }
         let answer = await GuideConsentPanel.shared.ask(.confirm(app: subject.app, action: label), client: client, icon: subject.icon, key: key) { [weak self] answer in
-            if answer == .once { self?.approvals[key] = Date().addingTimeInterval(120) }
+            guard answer == .once else { return }
+            GuideSession.shared.listen(for: GuideApproval.lifetime)
+            if let path { self?.approvals[key] = GuideApproval(client: client, pid: pid, path: path, at: Date()) }
         }
         try stillGoing(client, generation)
         switch answer {
-        case .once?: return
+        case .once?: usedApproval = usedApproval ?? Date()
         case nil: throw Self.stop("waiting_for_permission: the user has not answered yet. Tell them Baobox is asking, then call this again.")
         default: throw Self.stop("The user declined this action. Ask them what to do instead.")
         }
@@ -727,6 +878,7 @@ extension AIGuideService {
     private func liveElement(_ subject: Subject) async throws -> GuideElement {
         guard let item = subject.item else { throw Self.stop("target_gone: look again.") }
         let live = await Self.touching(subject.pid) { WindowReader.reread(item) }
+        if live == nil, item.element.place == .openMenu { throw menuClosed }
         guard let live, live.role == item.element.role, live.name == item.element.name else {
             throw Self.stop("target_changed: the element is gone or is something else now. Look again.")
         }
@@ -776,13 +928,19 @@ extension AIGuideService {
         return try rect(await sight(), subject)
     }
 
+    /// 点「允许」时菜单就收起了。说清楚怎么接着来：从头再来一遍的话，中间点了别的，又得问一次。按键打开的菜单留不住许可，得换成点开。
+    private var menuClosed: Stop {
+        Self.stop("target_gone: the menu is closed. " + (menuOrigin == nil ? "Open it with click, not with keys, then click the item."
+            : "Open it again with the same click and nothing else in between, then click the item: if the user allowed it, that still counts."))
+    }
+
     private func rect(_ sight: GuideOverlay.Sight, _ subject: Subject) throws -> CGRect {
         switch sight {
         case .visible(let rect): return rect
         case .scrolledOff: throw Self.stop("offscreen: scroll it into view first (use scroll on something in the same area), then look again.")
         case .covered, .dockHidden: throw Self.stop("not_visible: another window covers it. Look again.")
         case .windowHidden: throw Self.stop("not_visible: the window is not on the current desktop. Use open_app to bring \(subject.app) here, then look again.")
-        case .gone: throw Self.stop("target_gone: the element is no longer there. Look again.")
+        case .gone: throw subject.item?.element.place == .openMenu ? menuClosed : Self.stop("target_gone: the element is no longer there. Look again.")
         }
     }
 
@@ -824,6 +982,10 @@ extension AIGuideService {
         try stillGoing(client, generation)
         guard actionGrants.decision(client: client, bundleID: subject.bundleID) == .allowed else { throw Self.stop("You may no longer operate \(subject.app).") }
         guard !ScreenLock.isLocked, !GuideConsentPanel.shared.isAsking else { throw Self.stop("The screen is locked or Baobox is asking the user something. Try again later.") }
+        // 点完「允许」又自己在这个 App 里动了手：可能换了一条，不能照旧做下去。
+        if let usedApproval, let press = GuideSession.shared.lastPress(in: subject.pid), press > usedApproval {
+            throw Self.stop("user_active: the user did something in \(subject.app) after allowing this, so Baobox stopped: it may not be what they allowed any more. Look again before you go on; the user will be asked again.")
+        }
         guard needsFront else { return }
         guard GuideSession.shared.userIsQuiet else {
             throw Self.stop("user_active: the user is using the mouse or keyboard, so nothing was done. Try again in a moment.")
@@ -895,17 +1057,23 @@ extension AIGuideService {
         if actionLog.count > 50 { actionLog.removeLast(actionLog.count - 50) }
     }
 
+    /// 许可只管眼前这一下：用掉了、或做了别的动作，都作废。`reopening`：打开菜单点的那几下。
+    private func dropApprovals(_ subject: Subject, _ client: String, reopening clicks: [String] = []) {
+        approvals = approvals.filter { $0.value.survives(clicks: clicks, client: client, pid: subject.pid) }
+    }
+
     /// 记一笔，等界面变完，带上新的清单。
     static let allowedNote = " (the user allowed it)"
 
     private func finish(_ outcome: String, _ label: String, _ subject: Subject, _ client: String, _ generation: Int,
-                        opensMenu: Bool = false, leaving: LeavingPage? = nil, watch: RegionWatch? = nil) async -> MCPToolResult {
+                        menu: MenuOrigin? = nil, leaving: LeavingPage? = nil, watch: RegionWatch? = nil) async -> MCPToolResult {
         record(label, subject, client)
         // 弹窗 AI 看不到：说一声用户同意过，免得它再问一遍、或以为没问。
-        let outcome = usedApproval ? outcome + Self.allowedNote : outcome
-        // 许可只管眼前这一下：用掉了、或做了别的动作，都作废。
-        if usedApproval || !opensMenu { approvals = [:] }
-        usedApproval = false
+        let outcome = usedApproval == nil ? outcome : outcome + Self.allowedNote
+        dropApprovals(subject, client, reopening: menu?.path ?? [])
+        menuOrigin = menu
+        menuOrigin?.openedAt = Date()
+        usedApproval = nil
         GuideSession.shared.hideRing()
         var note: String?, window: Int?
         do {

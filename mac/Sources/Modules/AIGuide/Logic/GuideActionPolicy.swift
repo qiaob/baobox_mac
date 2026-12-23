@@ -28,9 +28,11 @@ enum GuideActionPolicy {
         role == "AXStaticText" ? name.count <= 24 : ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXImage", "AXCell"].contains(role)
     }
 
-    static func click(name: String?, role: String) -> Verdict {
+    static func click(name: String?, role: String, right: Bool = false) -> Verdict {
         // 输入框点一下只是把光标放进去；名字常是提示语（「发送给…」）。密码框也能点：密码管理器的填充菜单要点了才出来。
         if TextInsertionPolicy.textRoles.contains(role) { return .allowed }
+        // 右键点一个文件（「付款单.pdf」）只会弹出菜单，点里面那项时再问。按钮、菜单项用右键也可能触发，照问。
+        if right, ["AXRow", "AXCell", "AXGroup", "AXImage", "AXStaticText"].contains(role) { return .allowed }
         return isRisky(name ?? "") ? .confirm : .allowed
     }
 
@@ -66,6 +68,16 @@ enum GuideActionPolicy {
         if key.name == "delete", key.command { return .confirm }
         return key.name == "return" && sendsOnReturn.contains(bundleID.lowercased()) ? .confirm : .allowed
     }
+
+    /// 菜单里的这几项管的是选中的东西，弹窗里可以写上选中的是谁。「清倒废纸篓」「删除信箱…」管的是别的，不能跟着写。
+    static func actsOnSelection(menuItem name: String) -> Bool {
+        ["delete", "delete immediately", "move to trash", "move to bin", "删除", "立即删除", "移到废纸篓", "刪除", "立即刪除", "丟到垃圾桶", "移到垃圾桶"]
+            .contains(name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ….")))
+    }
+
+    /// 点到 `clicks` 这一步，菜单里那一项的许可还留不留。用户点「允许」时菜单收起了，得重新打开：和允许时那几下（`approved`）从头一样才留。
+    /// 再往前点过的不能跟着重来：「下一条 → 更多」再点一遍，就是另一条了。
+    static func isReopening(_ clicks: [String], approved: [String]) -> Bool { !clicks.isEmpty && approved.starts(with: clicks) }
 
     /// 网页表单里按回车等于点提交：旁边这些按钮里有没有撤不回来的，有就返回它的名字。删除类不算，回车不会触发它们。
     /// 登录框（旁边有密码框）里光叫「提交」的不问；「付款」照样问。

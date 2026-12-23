@@ -13,9 +13,12 @@ final class AIGuideService: ObservableObject {
     @Published private(set) var actionGrants: GuideGrants
     /// 最近的操作，新的在前；只在内存里。
     @Published var actionLog: [LogEntry] = []
-    /// 「允许这一次」→ 到什么时候为止。动作做成、或中间做过别的动作就清掉。
-    var approvals: [String: Date] = [:]
-    var usedApproval = false
+    /// 「允许这一次」。用掉了、或中间做过别的动作就清掉。
+    var approvals: [String: GuideApproval] = [:]
+    /// 眼前这个动作用的是什么时候点的「允许」；nil = 没用到。
+    var usedApproval: Date?
+    /// 菜单是从哪打开的。菜单开着时系统不报焦点在哪，里面的「移到废纸篓」管的是谁，要从这里找。
+    var menuOrigin: MenuOrigin?
     /// 正在做 `run_steps`：每一步做完不读整扇窗。
     var isRunningSteps = false
     /// 长按、拖动时左键按在哪；nil = 没按着。
@@ -49,8 +52,9 @@ final class AIGuideService: ObservableObject {
 
     /// 最近几次 `look`，新的在后。
     private var snapshots: [Snapshot] = []
-    /// 每个客户端各留这么多；`run_steps` 中间读的另算，不挤掉 AI 手里的编号。
-    private static let maxSnapshots = 8, maxScratch = 4
+    /// 每个客户端各留最近这么多份，更早的编号作废（服务说明里也写着这个数）；`run_steps` 中间读的另算，不挤掉 AI 手里的编号。
+    nonisolated static let maxSnapshots = 8
+    private static let maxScratch = 4
     /// 每个客户端读过哪些窗口。编号只留最近几次的，「读过没有」不跟着忘：
     /// 去别的 App 做几步再回来按键，曾经被说成没读过这扇窗（2026-12-22 实测）。
     private var readWindows: [String: Set<Int>] = [:]
