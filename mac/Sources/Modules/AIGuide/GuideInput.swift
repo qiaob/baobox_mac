@@ -1,8 +1,14 @@
 import AppKit
 import ApplicationServices
+import os
 
 /// 真的点、按、滚（docs/ai-guide/ACTIONS.md §1）。**经 `AIGuideService.touching` 调用**。要不要做、能不能做由 `AIGuideActions` 先判断。
 enum GuideInput {
+    /// 真的动过几次手（点、按、滚、放光标）。动作中途报错退出时，靠它知道在那之前动没动过。
+    static var count: Int { sent.withLock { $0 } }
+    private static let sent = OSAllocatedUnfairLock(initialState: 0)
+    private static func note() { sent.withLock { $0 += 1 } }
+
     /// 点这个位置会不会点到它：那里最上面的元素得是它、它里面的，或者只能认到它外面那层（有的 App 认不细）。
     /// 同一个 App 的另一扇窗、网页里后弹出来的遮罩盖住它时返回 false。
     static func hits(_ point: CGPoint, _ handle: AXUIElement) -> Bool {
@@ -62,10 +68,13 @@ enum GuideInput {
     /// 不动鼠标地按一下；false = 它不支持「按」。别的错误也当按过了：App 弹出菜单、对话框时会一直不回话，
     /// 按钮跟着对话框一起没了时会报错，再补一下就点到底下去了。
     static func press(_ element: AXUIElement) -> Bool {
-        AXUIElementPerformAction(element, kAXPressAction as CFString) != .actionUnsupported
+        guard AXUIElementPerformAction(element, kAXPressAction as CFString) != .actionUnsupported else { return false }
+        note()
+        return true
     }
 
     static func click(at point: CGPoint, right: Bool, double: Bool) {
+        note()
         let source = CGEventSource(stateID: .combinedSessionState)
         let button: CGMouseButton = right ? .right : .left
         func post(_ type: CGEventType, count: Int64) {
@@ -86,12 +95,16 @@ enum GuideInput {
     static func mouse(_ type: CGEventType, at point: CGPoint) {
         let event = CGEvent(mouseEventSource: CGEventSource(stateID: .combinedSessionState), mouseType: type, mouseCursorPosition: point, mouseButton: .left)
         event?.flags = []
-        if type != .mouseMoved { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
+        if type != .mouseMoved {
+            event?.setIntegerValueField(.mouseEventClickState, value: 1)
+            note()
+        }
         event?.post(tap: .cghidEventTap)
     }
 
     /// 滚轮发给鼠标底下的窗口：先把鼠标挪过去，滚完放回原处。
     static func scroll(at point: CGPoint, dx: Int, dy: Int) {
+        note()
         let back = CGEvent(source: nil)?.location
         let source = CGEventSource(stateID: .combinedSessionState)
         CGWarpMouseCursorPosition(point)
@@ -110,6 +123,7 @@ enum GuideInput {
 
     /// 按键直接交给目标 App，不走系统通道：不会碰到 Baobox 和系统的全局快捷键，焦点变了也不会跑到别的 App。
     static func press(_ key: GuideKey, pid: pid_t) {
+        note()
         let source = CGEventSource(stateID: .privateState)
         var flags: CGEventFlags = []
         if key.command { flags.insert(.maskCommand) }
@@ -127,6 +141,7 @@ enum GuideInput {
     }
 
     static func focus(_ element: AXUIElement) {
+        note()
         AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     }
 }

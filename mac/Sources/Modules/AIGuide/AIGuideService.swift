@@ -17,6 +17,9 @@ final class AIGuideService: ObservableObject {
     var approvals: [String: GuideApproval] = [:]
     /// 眼前这个动作用的是什么时候点的「允许」；nil = 没用到。
     var usedApproval: Date?
+    /// 眼前这个动作动的是哪个 App；上一次清许可时 `GuideInput.count` 是多少（对不上 = 之后又动过手）。
+    var actingPid: pid_t = 0
+    var settledInput = 0
     /// 菜单是从哪打开的。菜单开着时系统不报焦点在哪，里面的「移到废纸篓」管的是谁，要从这里找。
     var menuOrigin: MenuOrigin?
     /// 正在做 `run_steps`：每一步做完不读整扇窗。
