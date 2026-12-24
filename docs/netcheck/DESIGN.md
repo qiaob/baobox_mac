@@ -57,7 +57,7 @@ Modules/NetCheck/
 ├── Logic/NetSpeedLogic.swift   纯 Foundation（进 BaoboxTests）：速率格式化、定宽候选、测速窗口、延迟（含负载延迟）、网卡筛选、计数差值、/meta
 ├── NetSpeedTest.swift          测速：URLSession 的三个阶段（含下载/上传期间的负载延迟）、取消、进度回调
 ├── NetSpeedTestSession.swift   @MainActor 状态：进行中的阶段与速度、上次结果
-├── NetTrafficSampler.swift     每秒读网卡计数（后台，并每 5 秒缓存主局域网 IP），发布速度
+├── NetTrafficSampler.swift     每 2 秒读网卡计数（后台，并每 6 秒缓存主局域网 IP），发布速度
 ├── NetSpeedStatusItem.swift    菜单栏状态项（定宽模板图）与它的小菜单（含一键复制局域网 IP）
 │   —— 诊断（单目标全链路 + 常用服务连通性）与本机端口 ——
 ├── Logic/NetDiagLogic.swift    纯 Foundation（进 BaoboxTests）：目标解析、TLS/证书提取、服务连通性判定与内置目标表

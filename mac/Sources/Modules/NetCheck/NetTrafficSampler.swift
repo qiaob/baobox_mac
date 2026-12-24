@@ -1,7 +1,8 @@
 import Foundation
 
-/// 菜单栏实时网速的数据源：每秒读一次各网卡的累计收发字节，和上一秒相减（docs/netcheck/SPEED.md §2.1）。
-/// 读数在后台队列的定时器里做（1 秒一次、容差 100 ms），结果回主线程交给 `onUpdate`（约定 1）。不要权限、不抓包、不联网。
+/// 菜单栏实时网速的数据源：每 2 秒读一次各网卡的累计收发字节，和上一次相减（docs/netcheck/SPEED.md §2.1）。
+/// 读数在后台队列的定时器里做（2 秒一次、容差 100 ms），结果回主线程交给 `onUpdate`（约定 1）。不要权限、不抓包、不联网。
+/// 原来 1 秒一次：每换一次字系统就重画一遍菜单栏（约 16 毫秒），占 Baobox 待机 CPU 的六成，2026-12-24 改成 2 秒。
 /// 开关关着时定时器不存在。
 @MainActor
 final class NetTrafficSampler {
@@ -9,7 +10,7 @@ final class NetTrafficSampler {
 
     /// 最近一次的速度与累计（只在主线程读写）。
     private(set) var latest: NetTrafficRate?
-    /// 最近一次读到的主局域网网卡与 IPv4（后台每 5 秒刷新，菜单构建只读内存）。
+    /// 最近一次读到的主局域网网卡与 IPv4（后台每 6 秒刷新，菜单构建只读内存）。
     private(set) var latestLAN: NetCheckLAN?
     /// 每次有新的速度时调（主线程）。
     var onUpdate: ((NetTrafficRate) -> Void)?
@@ -25,7 +26,7 @@ final class NetTrafficSampler {
         guard timer == nil else { return }
         let state = state
         let source = DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(100))
+        source.schedule(deadline: .now(), repeating: .seconds(2), leeway: .milliseconds(100))
         source.setEventHandler {
             let (rate, lan) = state.sample()
             DispatchQueue.main.async {
@@ -66,9 +67,9 @@ final class NetTrafficSamplerState: @unchecked Sendable {
         cachedLAN = nil
     }
 
-    /// 读一次，和上一次相减；顺手每 5 秒刷一次主局域网 IP。第一次、读不到、间隔不对（睡眠醒来）时速率为 nil。
+    /// 读一次，和上一次相减；顺手每 3 次（6 秒）刷一次主局域网 IP。第一次、读不到、间隔不对（睡眠醒来）时速率为 nil。
     func sample() -> (NetTrafficRate?, NetCheckLAN?) {
-        if lanTick % 5 == 0 {
+        if lanTick % 3 == 0 {
             cachedLAN = NetCheckEnvironmentReader.primaryLAN()
         }
         lanTick &+= 1
