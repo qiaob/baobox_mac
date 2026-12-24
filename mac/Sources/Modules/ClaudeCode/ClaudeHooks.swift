@@ -200,7 +200,8 @@ final class ClaudeHooksManager: ObservableObject {
             var ok = Self.writeScript(ClaudeHookScripts.guardScript, to: url)
             // 规则文件不存在则写默认规则。
             if !FileManager.default.fileExists(atPath: patternsURL.path) {
-                Self.writePatterns(ClaudeHookScripts.defaultGuardPatterns, url: patternsURL)
+                // 规则没写成，卫士装上也拦不住任何命令：算没装成。
+                ok = Self.writePatterns(ClaudeHookScripts.defaultGuardPatterns, url: patternsURL) && ok
             }
             if ok {
                 let command = Self.quotedCommand(url.path)
@@ -263,7 +264,11 @@ final class ClaudeHooksManager: ObservableObject {
         guardPatterns = cleaned
         let url = patternsURL
         DispatchQueue.global(qos: .utility).async {
-            Self.writePatterns(cleaned, url: url)
+            guard !Self.writePatterns(cleaned, url: url) else { return }
+            // 没写成：界面退回文件里的规则，别显示没生效的。
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.loadGuardPatterns() }
+            }
         }
     }
 
@@ -380,9 +385,17 @@ extension ClaudeHooksManager {
     }
 
     /// 覆盖写规则文件（每行一条）。
-    nonisolated static func writePatterns(_ patterns: [String], url: URL) {
+    /// 失败报给用户：界面上规则已经改了，文件没写成的话 hook 用的还是旧规则。
+    @discardableResult
+    nonisolated static func writePatterns(_ patterns: [String], url: URL) -> Bool {
         ClaudeEnv.ensureSupportDir()
         let body = patterns.joined(separator: "\n") + "\n"
-        try? body.data(using: .utf8)?.write(to: url)
+        do {
+            try Data(body.utf8).write(to: url, options: .atomic)
+            return true
+        } catch {
+            StorageWriteFailure.report(L("storage.what.claudeGuardRules"), reason: error.localizedDescription)
+            return false
+        }
     }
 }

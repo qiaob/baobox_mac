@@ -706,10 +706,16 @@ final class ClaudeConfigModel: ObservableObject {
     func createClaudeMd(_ entry: ClaudeMdEntry) {
         let url = entry.url
         DispatchQueue.global(qos: .utility).async {
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? Self.claudeMdTemplate.write(to: url, atomically: true, encoding: .utf8)
+            let result = Result {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Self.claudeMdTemplate.write(to: url, atomically: true, encoding: .utf8)
+            }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    if case .failure(let error) = result {
+                        NSAlert(error: error).runModal()
+                        return
+                    }
                     NSWorkspace.shared.open(url)
                     self.load()
                 }

@@ -230,7 +230,7 @@ final class ScreenshotTool: ToolModule {
         panel.directoryURL = ScreenshotSettings.saveDirectoryURL
         panel.nameFieldStringValue = base + ".png"
         if panel.runModal() == .OK, let url = panel.url {
-            try? png.write(to: url)
+            ScreenshotResultHandler.write(png: png, toChosen: url)
         }
     }
 

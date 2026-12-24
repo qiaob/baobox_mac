@@ -125,18 +125,23 @@ enum ClipboardCrypto {
             let shouldEncrypt = isEnabled
             let fm = FileManager.default
             guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
+            // 写不进去的那张跳过、接着转别的，最后报给用户一次：不然开了加密、图片却还是明文，用户不知道。
+            var failure: Error?
             for name in names where !name.hasPrefix(".") {
                 let url = dir.appendingPathComponent(name)
                 guard let raw = try? Data(contentsOf: url) else { continue }
                 let decrypted = open(raw)  // nil = 这个文件本来就是明文
                 if shouldEncrypt {
                     if decrypted != nil { continue }              // 已经是密文
-                    guard let sealed = seal(raw) else { return }  // 拿不到密钥，后面也不用试
-                    try? sealed.write(to: url, options: .atomic)
+                    guard let sealed = seal(raw) else { break }  // 拿不到密钥，后面也不用试
+                    do { try sealed.write(to: url, options: .atomic) } catch { failure = error }
                 } else {
                     guard let plain = decrypted else { continue } // 已经是明文
-                    try? plain.write(to: url, options: .atomic)
+                    do { try plain.write(to: url, options: .atomic) } catch { failure = error }
                 }
+            }
+            if let failure {
+                StorageWriteFailure.report(L("storage.what.clipboardImages"), reason: failure.localizedDescription)
             }
         }
     }
