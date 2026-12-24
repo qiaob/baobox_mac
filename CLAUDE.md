@@ -90,7 +90,7 @@ BaoboxMain(@main，纯 AppKit 入口；不用 SwiftUI App —— 否则主菜单
 - `docs/claude-code-assistant/` —— REQUIREMENTS + TECH_DESIGN + `WEEKLY_QUOTA.md`（周额度增量）+ `RECENT_FILES.md`（最近文件增量）。
 - `docs/codex-assistant/DESIGN.md` —— Codex 对齐 Claude Code（取代 `docs/cursor-codex-assistant/` 的 Codex 部分）。
 - `docs/screen-draw/DESIGN.md` —— 屏幕标注画笔（同一套标注引擎换一块画布；绘制/穿透两态）。2026-11 起是菜单栏一级入口（`ScreenDrawTool`），代码仍在 Screenshot 目录、与截图共用标注引擎。
-- `docs/desktop-pet/` —— 桌面宠物：DESIGN（总设计）、INTERACTION、PACKS（素材包）、ROAM（活动范围 / 跳窗口）、VRM（二次元人形 + 程序化动作）、ENTRANCE（黑洞出场 / 退场）、SETTLE（找个不碍事的地方待着 + 原地动作）、WAKE（系统睡眠唤醒、动画重建与看门狗，日志 category `pet`）、MOCAP（走路用开源真人动捕数据，三种走法按场景换）。
+- `docs/desktop-pet/` —— 桌面宠物：DESIGN（总设计）、INTERACTION、PACKS（素材包）、ROAM（活动范围 / 跳窗口）、VRM（二次元人形 + 程序化动作）、ENTRANCE（黑洞出场 / 退场）、SETTLE（找个不碍事的地方待着 + 原地动作）、WAKE（系统睡眠唤醒、动画重建与看门狗，日志 category `pet`）、MOCAP（走路用开源真人动捕数据，三种走法按场景换）、LIBRARY（设置里填 3d-resources 仓库的路径 / 链接直接装形象；会飞、蹦得高的按动作取景）。
 - `docs/notify-core/DESIGN.md` —— 通知内核搬出桌面宠物（#108）：`Core/Notify/`（`NotifyCenter` / `NotifyDND` / `NotifySettings`，键名不变）；宠物替别的模块做的事（通知呈现 / 会议控制条挂靠 / 休息画面主角）改成 Core 的呈现角色，由框架在启动时接上；§4 是分 PR 的迁移步骤。
 - `docs/permissions/DESIGN.md` —— 权限的名字与授权引导：辅助功能在 macOS 27 / 27.3 改名改步骤，按系统版本取名、27.3 起的步骤小窗。
 - `docs/focus-health/` —— 专注与健康 REQUIREMENTS + TECH_DESIGN：计时规则（用电脑的时间 / 实际时间 / 固定时刻、自然休息）、专注—休息状态机、避让与撞车、休息画面（借宠物渲染视图放大、拦截边界、看门狗）；HISTORY（专注历史：记什么、写入点、400 天、统计口径）。

@@ -116,6 +116,7 @@ struct PetSettingsView: View {
 
             if !PetCatalog.downloadable.isEmpty {
                 Section("pet.settings.moreSection") {
+                    PetLibraryRows()
                     ForEach(PetCatalog.downloadable, id: \.id) { pack in
                         PetPackRow(pack: pack, store: store)
                     }
@@ -135,6 +136,7 @@ struct PetSettingsView: View {
             // 用户可能刚往素材文件夹里放了自制形象 / 手动删了下载的形象：每次打开都按磁盘现状刷新。
             PetController.shared.reloadCharacter()
             store.refresh()
+            PetLibraryStore.shared.refresh()
         }
     }
 
@@ -143,6 +145,89 @@ struct PetSettingsView: View {
             get: { pet.currentCharacterID },
             set: { PetController.shared.selectCharacter($0) }
         )
+    }
+}
+
+/// 从 3D 素材库安装（docs/desktop-pet/LIBRARY.md）：填路径或链接 → 下载；下面列出装好的，可删除。
+struct PetLibraryRows: View {
+    @ObservedObject private var library = PetLibraryStore.shared
+    @State private var reference = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("pet.library.title")
+                Spacer()
+                Link(destination: PetLibrary.galleryURL) { Text("pet.library.gallery") }
+                    .font(.caption)
+            }
+            HStack {
+                TextField("pet.library.title", text: $reference, prompt: Text("pet.library.placeholder"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(library.isWorking)
+                    .onSubmit(install)
+                Button("pet.settings.download", action: install)
+                    .disabled(library.isWorking || trimmed.isEmpty)
+            }
+            status
+        }
+        .confirmationDialog(Text("pet.library.choose"), isPresented: choosing) {
+            ForEach(choices) { model in
+                Button { run { await library.choose(model) } } label: { Text(verbatim: model.name) }
+            }
+        }
+        ForEach(library.installed) { item in
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.name)
+                    Text(verbatim: "3d-resources · " + ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("pet.settings.delete", role: .destructive) { library.delete(item) }
+                    .disabled(library.isWorking)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        switch library.state {
+        case .working(let progress):
+            ProgressView(value: progress)
+        case .failed(let message):
+            Text(verbatim: message)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        case .idle, .choosing:
+            Text("pet.library.hint")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var trimmed: String { reference.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var choices: [PetLibrary.Model] {
+        if case .choosing(let models) = library.state { return models }
+        return []
+    }
+
+    private var choosing: Binding<Bool> {
+        Binding(get: { !choices.isEmpty }, set: { if !$0 { library.cancelChoice() } })
+    }
+
+    private func install() {
+        guard !trimmed.isEmpty else { return }
+        run { await library.install(trimmed) }
+    }
+
+    /// 装好就把输入框清空，接着能装下一个。
+    private func run(_ work: @escaping () async -> Bool) {
+        Task { if await work() { reference = "" } }
     }
 }
 

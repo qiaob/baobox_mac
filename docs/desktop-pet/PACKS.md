@@ -42,6 +42,8 @@
 
 素材只增不改：要换图就提交新文件、改哈希和 `revision`（已发布的旧版本 App 还钉在旧提交上，不受影响）。
 
+也可以从 3D 素材库（qiaob/3d-resources）按路径 / 链接直接装，见 [LIBRARY.md](LIBRARY.md)。
+
 ## 4. `pet.json`
 
 ### 4.1 3D

@@ -38,6 +38,8 @@ struct PetManifest: Decodable {
     /// 3D：出场落地后、退场前播的片段（一个名字或一串，#54）；不写的用默认（VRM 招手 / 道别，其他形象跳一下）。
     var enter: PetClipSequence?
     var leave: PetClipSequence?
+    /// 从 3D 素材库装的：素材库里的编号（docs/desktop-pet/LIBRARY.md）。
+    var library: String?
 }
 
 /// 所有帧里不透明像素的并集（像素），以帧的「底边中点」为原点。
@@ -147,6 +149,7 @@ enum PetPackageLoader {
                                     yawDegrees: manifest.yaw ?? 0, scale: manifest.scale ?? 1)
             spec.enterClips = manifest.enter?.clips ?? []
             spec.leaveClips = manifest.leave?.clips ?? []
+            spec.fitsMotion = manifest.library != nil
             return PetPackage(id: id, name: name, pixelArt: false, facesLeft: false, framesByState: [:],
                               fpsByState: [:], content: PetContentBox(left: 0, right: 0, bottom: 0, top: 0),
                               model: spec)
