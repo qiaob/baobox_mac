@@ -5,7 +5,7 @@
 
 ## 1. 结论
 
-- **默认 3D**：内置 3 个毛绒形象（小猫 / 小狗 / 小兔），开箱即用，不用用户做任何事。
+- **默认 3D**：内置一个毛绒小猫（小狗、小兔 2026-12-24 去掉，要别的形象从素材库装），开箱即用，不用用户做任何事。
 - **更多形象一键下载**：设置 → 桌面宠物 → 更多形象，跟离线翻译模型一样一个按钮 + 进度条，可删除。现有 18 个：柴犬、哈士奇、狐狸、巴哥犬、熊猫、长耳兔、青蛙、浣熊、小鸡、团子猫、方块猫 / 狗 / 兔 / 猪 / 狮、机器人，以及两个 VRM 二次元形象：凍香（あわ）、炼金术师少女（マユラ）。
 - 交互（单击 / 双击 / 抚摸 / 喂食 / 陪玩 / 睡醒）与通知气泡见 `INTERACTION.md`。
 - **2D 帧图形象照旧支持**（自制用），格式见 §4.2。
@@ -133,7 +133,7 @@
 
 | id | 形象 | 来源 |
 |---|---|---|
-| `plush-cat` / `plush-dog` / `plush-bunny` | 小猫 / 小狗 / 小兔（内置） | BabyPurrPal（`github.com/akshaynikhare/BabyPurrPal`，`assets/characters/`） |
+| `plush-cat` | 小猫（内置） | BabyPurrPal（`github.com/akshaynikhare/BabyPurrPal`，`assets/characters/`） |
 | `shiba` / `husky` / `fox` | 柴犬 / 哈士奇 / 狐狸 | Quaternius Ultimate Animated Animals（poly.pizza） |
 | `pug` | 巴哥犬 | Quaternius Characters Pug（poly.pizza） |
 | `panda` / `rabbit` / `frog` | 熊猫 / 长耳兔 / 青蛙 | Quaternius 直立动物角色（poly.pizza） |

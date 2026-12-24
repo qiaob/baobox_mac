@@ -22,6 +22,12 @@ final class PetLibraryTests: XCTestCase {
         XCTAssertEqual(parse("alpaca"), .id("alpaca"))
     }
 
+    /// 设置里「生物」「角色」打开的网页：点进一个文件夹以后地址栏里的网址就能装。
+    func testFolderPagesOpenedFromSettings() {
+        XCTAssertEqual(parse(PetLibrary.creaturesURL.absoluteString + "/alpaca"), .path("game/creatures/alpaca"))
+        XCTAssertEqual(parse(PetLibrary.charactersURL.absoluteString + "/ache"), .path("game/characters/ache"))
+    }
+
     func testLinks() {
         let alpaca = PetLibrary.Reference.path("game/creatures/alpaca")
         let file = PetLibrary.Reference.path("game/characters/ache/model/ChibiAChe.vrm")

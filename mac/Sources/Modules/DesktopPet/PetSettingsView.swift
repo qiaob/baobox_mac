@@ -158,8 +158,11 @@ struct PetLibraryRows: View {
             HStack {
                 Text("pet.library.title")
                 Spacer()
-                Link(destination: PetLibrary.galleryURL) { Text("pet.library.gallery") }
-                    .font(.caption)
+                Group {
+                    Link(destination: PetLibrary.creaturesURL) { Text("pet.library.creatures") }
+                    Link(destination: PetLibrary.charactersURL) { Text("pet.library.characters") }
+                }
+                .font(.caption)
             }
             HStack {
                 TextField("pet.library.title", text: $reference, prompt: Text("pet.library.placeholder"))

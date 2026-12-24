@@ -5,7 +5,10 @@ import Foundation
 enum PetLibrary {
     static let owner = "qiaob"
     static let repo = "3d-resources"
-    static let galleryURL = URL(string: "https://qiaob.github.io/3d-resources/")!
+    /// 设置里「生物」「角色」两个链接：GitHub 上的文件夹，点进哪个，地址栏的网址就能直接粘贴来装。
+    /// （素材网页把建筑、道具也列在一起，看不出哪些能装、该复制什么。）
+    static let creaturesURL = URL(string: "https://github.com/qiaob/3d-resources/tree/main/game/creatures")!
+    static let charactersURL = URL(string: "https://github.com/qiaob/3d-resources/tree/main/game/characters")!
     /// 按顺序尝试：GitHub 原始文件 → jsDelivr。跟着 main 走，再装一次就是最新的。
     static let mirrors = [
         "https://raw.githubusercontent.com/qiaob/3d-resources/main/",

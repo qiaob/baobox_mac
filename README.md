@@ -242,7 +242,7 @@ sleeps when you're away, and **is Baobox's notification center**: instead of eve
 firing its own system notifications, they all come through the pet as bubbles, with buttons
 you can act on. Clicking a Claude Code / Codex notification jumps straight to its terminal.
 
-- **Looks**: 3 built-in plush 3D pets, more downloadable from Settings, plus VRM anime
+- **Looks**: a built-in plush 3D cat, more downloadable from Settings, plus VRM anime
   figures with procedural motions — the pet roams the bottom of the screen and can perch
   on window edges. Sprite packs (frame sequences + `pet.json`) work too
 - **Notifications**: three levels (ambient / bubble / alert), do-not-disturb, de-duplication
