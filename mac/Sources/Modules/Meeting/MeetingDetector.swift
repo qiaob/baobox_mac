@@ -39,6 +39,7 @@ final class MeetingDetector {
     private var fastUntil = Date.distantPast
     private var micListener: MeetingMicListener?
     private var launchObserver: NSObjectProtocol?
+    private let runningApps = MeetingRunningApps()
 
     private static let fastInterval: TimeInterval = 1
     private static let slowInterval: TimeInterval = 5
@@ -48,6 +49,7 @@ final class MeetingDetector {
     func start() {
         guard !started else { return }
         started = true
+        runningApps.start()
         schedule(Self.slowInterval)
         let listener = MeetingMicListener {
             DispatchQueue.main.async {
@@ -74,12 +76,14 @@ final class MeetingDetector {
         micListener = nil
         if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
         launchObserver = nil
+        runningApps.stop()
         started = false
     }
 
     /// 麦克风刚被占用 / 松开，或会议进程刚起：马上查，接下来一段时间每秒查。
     private func microphoneChanged() {
         guard started else { return }
+        runningApps.invalidate()
         fastUntil = Date().addingTimeInterval(Self.fastWindow)
         schedule(Self.fastInterval)
         tick()
@@ -204,7 +208,7 @@ final class MeetingDetector {
     /// 有会议 App 或浏览器在跑就去后台采样，读完再判断；都没在跑就不读 CoreAudio，直接判断（让问过的记录按时过期）。
     private func checkApps(at now: Date, paused: Bool) {
         let workspace = NSWorkspace.shared
-        let runningIDs = workspace.runningApplications.compactMap(\.bundleIdentifier)
+        let runningIDs = runningApps.bundleIDs(at: now)
         let enabled = MeetingSettings.detectionEnabled || MeetingSettings.autoStart
         if enabled, runningIDs.contains(where: { MeetingDetectionApps.isMeetingApp($0) || MeetingWebSites.browsers.contains($0) }) {
             requestSample(frontmost: workspace.frontmostApplication?.bundleIdentifier)
@@ -218,8 +222,7 @@ final class MeetingDetector {
     private func evaluateApps(at now: Date, paused: Bool) {
         let session = MeetingSessionController.shared
         let workspace = NSWorkspace.shared
-        let running = workspace.runningApplications
-        let runningIDs = running.compactMap(\.bundleIdentifier)
+        let runningIDs = runningApps.bundleIDs(at: now)
         let frontmost = workspace.frontmostApplication?.bundleIdentifier
         let enabled = MeetingSettings.detectionEnabled || MeetingSettings.autoStart
         // 浏览器这一轮录音里认出过的会议网站一直算（切了标签页、标题变了也算），松开麦克风才忘。
@@ -267,7 +270,7 @@ final class MeetingDetector {
         }
         guard MeetingSettings.detectionEnabled else { return }
         let name = Self.webSiteName(bundleID)
-            ?? running.first(where: { $0.bundleIdentifier == bundleID })?.localizedName
+            ?? workspace.runningApplications.first(where: { $0.bundleIdentifier == bundleID })?.localizedName
         askApp(bundleID: bundleID, name: name ?? bundleID, event: calendarEvent)
     }
 
