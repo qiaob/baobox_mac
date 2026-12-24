@@ -1,9 +1,9 @@
 import AppKit
 
-/// 菜单栏实时网速（docs/netcheck/SPEED.md §2.2）：紧挨 Baobox 主图标的一个状态项，文字照 `↓1.2M/s`，每秒一变。
+/// 菜单栏实时网速（docs/netcheck/SPEED.md §2.2）：紧挨 Baobox 主图标的一个状态项，文字照 `↓1.2M/s`，每 2 秒一变。
 ///
 /// **宽度跟着文字走**：文字画进一张模板图（右对齐、等宽数字），变宽立刻跟上，变窄要等 10 秒（`NetSpeedWidthHold`），
-/// 平时不留空白，数字每秒跳也不会每秒伸缩。模板图跟着菜单栏明暗自动着色。
+/// 平时不留空白，数字跳来跳去也不会跟着伸缩。模板图跟着菜单栏明暗自动着色。
 /// 开关关着时状态项和采样定时器都不存在。点它出一个只读内存的小菜单。
 @MainActor
 final class NetSpeedStatusItem: NSObject, NSMenuDelegate {

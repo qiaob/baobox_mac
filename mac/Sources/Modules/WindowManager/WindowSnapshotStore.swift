@@ -166,11 +166,13 @@ final class WindowSnapshotStore: ObservableObject {
     // MARK: - 持久化
 
     private func saveNow() {
-        try? FileManager.default.createDirectory(at: ClipboardStore.baseDir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(snapshots) {
-            try? data.write(to: Self.storeFile)
+        do {
+            try FileManager.default.createDirectory(at: ClipboardStore.baseDir, withIntermediateDirectories: true)
+            try encoder.encode(snapshots).write(to: Self.storeFile, options: .atomic)
+        } catch {
+            StorageWriteFailure.report(L("storage.what.windowSnapshots"), reason: error.localizedDescription)
         }
     }
 

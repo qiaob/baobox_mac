@@ -36,7 +36,9 @@ final class ScreenshotHistoryStore {
             try FileManager.default.createDirectory(at: Self.dir, withIntermediateDirectories: true)
             try png.write(to: Self.dir.appendingPathComponent(entry.filename))
         } catch {
-            return // 写盘失败就不记录，截图主流程不受影响。
+            // 写盘失败就不记录，截图主流程不受影响。
+            StorageWriteFailure.report(L("storage.what.screenshotHistory"), reason: error.localizedDescription)
+            return
         }
         entries.insert(entry, at: 0)
         trimToLimit()
@@ -122,11 +124,13 @@ final class ScreenshotHistoryStore {
     }
 
     private func saveNow() {
-        try? FileManager.default.createDirectory(at: ClipboardStore.baseDir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(entries) {
-            try? data.write(to: Self.indexFile)
+        do {
+            try FileManager.default.createDirectory(at: ClipboardStore.baseDir, withIntermediateDirectories: true)
+            try encoder.encode(entries).write(to: Self.indexFile, options: .atomic)
+        } catch {
+            StorageWriteFailure.report(L("storage.what.screenshotHistory"), reason: error.localizedDescription)
         }
     }
 

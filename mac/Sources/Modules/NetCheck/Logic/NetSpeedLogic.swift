@@ -16,7 +16,7 @@ enum NetSpeedDisplayMode: String, CaseIterable {
 // MARK: - 菜单栏的宽度
 
 /// 菜单栏网速的宽度（SPEED.md §2.2）：变宽立刻跟上，变窄要等 `hold` 秒 —— 用的是最近 `hold` 秒里最宽的那次。
-/// 这样平时不留空白，数字每秒跳来跳去时状态项也不会每秒伸缩。时间用单调时钟（开机以来的秒数）。
+/// 这样平时不留空白，数字跳来跳去时状态项也不会跟着伸缩。时间用单调时钟（开机以来的秒数）。
 struct NetSpeedWidthHold {
     let hold: TimeInterval
     private var samples: [(time: TimeInterval, width: Double)] = []
@@ -25,7 +25,7 @@ struct NetSpeedWidthHold {
         self.hold = hold
     }
 
-    /// 记下这一秒要的宽度，返回该用的宽度。时钟倒退时旧记录作废。
+    /// 记下这一次要的宽度，返回该用的宽度。时钟倒退时旧记录作废。
     mutating func width(needed: Double, at now: TimeInterval) -> Double {
         samples.removeAll { $0.time > now || now - $0.time >= hold }
         samples.append((now, needed))
@@ -427,7 +427,7 @@ struct NetTrafficRate: Equatable {
 
 enum NetTrafficMath {
     /// 两次读数间隔超过这么久（刚从睡眠醒来）那一次丢掉，不显示尖峰。
-    static let maxGap: TimeInterval = 3
+    static let maxGap: TimeInterval = 5
 
     /// 只算物理网卡：`en<数字>`（Wi-Fi、有线、USB / 雷雳网卡、iPhone USB 共享）和 `pdp_ip<数字>`（蜂窝），并且是启用状态。
     /// 不算 lo、utun / ipsec（VPN 隧道：同一份流量既过隧道又过物理网卡，加起来会翻倍）、awdl、llw、bridge、ap、gif、stf、
@@ -448,8 +448,8 @@ enum NetTrafficMath {
         return (UInt64(UInt32.max) - old) + new + 1
     }
 
-    /// 两次读数之间的速度。间隔不是正数、或超过 3 秒时 nil（丢掉这一次）；两次的位宽不一样（一次 32 位、一次 64 位）时也丢掉
-    /// （不然差值就是高 32 位，一秒几十 GB）。两次都有的网卡才算（新出现的网卡这一秒不算）。
+    /// 两次读数之间的速度。间隔不是正数、或超过 5 秒时 nil（丢掉这一次）；两次的位宽不一样（一次 32 位、一次 64 位）时也丢掉
+    /// （不然差值就是高 32 位，一秒几十 GB）。两次都有的网卡才算（新出现的网卡这一次不算）。
     static func rate(from old: NetTrafficSnapshot, to new: NetTrafficSnapshot) -> NetTrafficRate? {
         let interval = new.time - old.time
         guard interval > 0, interval <= maxGap, old.is32Bit == new.is32Bit else { return nil }

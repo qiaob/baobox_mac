@@ -197,8 +197,10 @@ final class NetSpeedLogicTests: XCTestCase {
 
     func testGapTooLongOrBackwards() {
         let a = snapshot(100, ["en0": (0, 0)])
-        XCTAssertNil(NetTrafficMath.rate(from: a, to: snapshot(103.5, ["en0": (9_999_999, 0)])), "刚从睡眠醒来那一次丢掉")
-        XCTAssertNotNil(NetTrafficMath.rate(from: a, to: snapshot(103, ["en0": (1, 0)])))
+        XCTAssertNil(NetTrafficMath.rate(from: a, to: snapshot(105.5, ["en0": (9_999_999, 0)])), "刚从睡眠醒来那一次丢掉")
+        XCTAssertNotNil(NetTrafficMath.rate(from: a, to: snapshot(105, ["en0": (1, 0)])))
+        // 采样 2 秒一次：晚了一秒多（系统忙）那次照常算，按实际间隔摊
+        XCTAssertEqual(NetTrafficMath.rate(from: a, to: snapshot(103.5, ["en0": (7_000, 0)]))?.down, 2_000)
         XCTAssertNil(NetTrafficMath.rate(from: a, to: snapshot(100, ["en0": (1, 0)])))
         XCTAssertNil(NetTrafficMath.rate(from: a, to: snapshot(99, ["en0": (1, 0)])))
     }

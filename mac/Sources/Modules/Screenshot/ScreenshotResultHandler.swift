@@ -284,6 +284,16 @@ enum ScreenshotResultHandler {
         }
     }
 
+    /// 另存为（截图历史、贴图）：写用户在面板里选的位置，失败时弹的说明同截图存盘失败。
+    @MainActor
+    static func write(png: Data, toChosen url: URL) {
+        do {
+            try png.write(to: url)
+        } catch {
+            reportSaveFailure(dir: url.deletingLastPathComponent(), error: error)
+        }
+    }
+
     @MainActor
     private static func reportSaveFailure(dir: URL, error: Error) {
         NSApp.activate(ignoringOtherApps: true)

@@ -123,7 +123,7 @@ final class PinnedImageWindow: NSPanel {
         panel.directoryURL = ScreenshotSettings.saveDirectoryURL
         panel.nameFieldStringValue = L("pin.defaultName")
         if panel.runModal() == .OK, let url = panel.url {
-            try? png.write(to: url)
+            ScreenshotResultHandler.write(png: png, toChosen: url)
         }
     }
 }
