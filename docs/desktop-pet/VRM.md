@@ -154,7 +154,7 @@ lit   = linearstep(-1 + toony, 1 - toony, ndl + shift)
   （试用反馈「站着的时候脚左右摇晃」）。走路、跳、转圈、被拎起、跺脚那只脚不钉。
 - **只有人身上接点击**（试用反馈「点人旁边也能拖动」）：每秒 20 次按此刻动画里各骨骼的屏幕投影判断鼠标在不在人身上
   （头一个圆、躯干一段胶囊、四肢各两段），不在就让宠物窗不接鼠标，点击落到下面的窗口。拖拽中不切换；
-  毛绒 / 2D 形象仍是整个窗口（`PetController.updateClickThrough`、`PetModelView.hitsBody`）。
+  其他 3D 形象按画面轮廓算，2D 形象仍是整个窗口（`PetController.updateClickThrough`、`PetModelView.hitsBody`）。
 
 ## 7. 可下载形象
 

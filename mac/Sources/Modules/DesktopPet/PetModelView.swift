@@ -311,6 +311,8 @@ final class PetModelView: SCNView {
     private var fitScale: Float = 1
     /// 按动作取景的形象（素材库装的）：片段 → 播它时整个模型要抬高 / 放低多少。其余形象是空的。
     private var clipLifts: [String: Float] = [:]
+    /// 点击认的身子轮廓（非 VRM）。
+    private var silhouette: PetSilhouette?
     private var lift: Float = 0
 
     /// VRM 脚下的软影子：贴在地面上，人「站」在地上而不是飘着（试用反馈）。
@@ -454,6 +456,7 @@ final class PetModelView: SCNView {
     /// 换形象（模型由 `loadModel` 读好）；package 或 model 为 nil = 清空。
     func setPackage(_ package: PetPackage?, model loaded: GLTFModel?) {
         closeStage(now: true)
+        silhouette = nil
         if let currentClip, let model { model.stop(currentClip.clip, fadeOut: 0) }
         orientNode.childNodes.forEach { $0.removeFromParentNode() }
         model = nil
@@ -536,6 +539,7 @@ final class PetModelView: SCNView {
         orientNode.simdEulerAngles = SIMD3(0, Float((spec.yawDegrees + facing) * .pi / 180), 0)
         orientNode.addChildNode(loaded.root)
         fit(scale: Float(spec.scale), humanoid: loaded.vrm != nil)
+        if loaded.vrm == nil, let package { loadSilhouette(id: package.id, url: spec.url) }
         loaded.vrm?.startBlinking()
         setUpLook(loaded.vrm)
         apply(pose)
@@ -916,9 +920,9 @@ final class PetModelView: SCNView {
 
     /// 鼠标点（本视图坐标）是不是落在人物身上：按此刻动画里各骨骼的屏幕投影粗算 ——
     /// 头一个圆、躯干一段胶囊、四肢各两段胶囊，半径按 hips 到头的距离等比放大。头发、裙摆外沿不算。
-    /// 非 VRM 形象整个窗口都算（保持原来的命中区）。
+    /// 其他模型（动物、机器人…）身形各异，查事先算好的轮廓（`PetSilhouette`）；还没算好时整个窗口都算。
     func hitsBody(at point: CGPoint) -> Bool {
-        guard let rig = model?.vrm else { return true }
+        guard let rig = model?.vrm else { return silhouetteContains(point) ?? true }
         func screen(_ bone: String) -> CGPoint? {
             guard let node = rig.bones[bone]?.node else { return nil }
             let p = projectPoint(node.presentation.worldPosition)
@@ -944,6 +948,29 @@ final class PetModelView: SCNView {
             }
         }
         return false
+    }
+
+    /// 当前形象每个动作的轮廓；nil = 还没算好 / 不需要（人形）。
+    private func silhouetteContains(_ point: CGPoint) -> Bool? {
+        guard let silhouette, let clip = currentClip?.clip.name, bounds.width > 1, bounds.height > 1 else { return nil }
+        // 引擎让它蹦起来的那一截（屏幕点）不在轮廓里，减掉。
+        return silhouette.contains(x: Double(point.x / bounds.width), y: Double((point.y - pose.bounce) / bounds.height),
+                                   clip: clip, yaw: yaw)
+    }
+
+    private func loadSilhouette(id: String, url: URL) {
+        guard let shown = model, let camera = pointOfView else { return }
+        // 视图是方的。先换到相机坐标，再投影成 0…1 的窗口坐标：x/w、y/w。
+        let k = 0.5 / Float(tan(Self.fieldOfView / 2 * .pi / 180))
+        let lens = simd_float4x4(columns: (SIMD4(k, 0, 0, 0), SIMD4(0, k, 0, 0), SIMD4(-0.5, -0.5, 0, -1), SIMD4(0, 0, 0, 0)))
+        let framing = PetSilhouetteStore.Framing(projection: lens * camera.simdTransform.inverse, orientation: orientNode.simdOrientation,
+                                                 scale: fitScale, position: fitNode.simdPosition, lifts: clipLifts)
+        PetSilhouetteStore.load(id: id, model: url, framing: framing) { [weak self] silhouette in
+            MainActor.assumeIsolated {
+                guard let self, self.model === shown else { return }
+                self.silhouette = silhouette
+            }
+        }
     }
 
     private func apply(_ pose: PetPose) {

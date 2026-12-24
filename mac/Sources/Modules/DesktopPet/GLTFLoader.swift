@@ -18,7 +18,8 @@ enum GLTFLoader {
     static let maxTextureSize = 2048
 
     /// `measuringClips`：量出每个片段播放时的外框（`GLTFModel.clipBounds`）。
-    static func load(contentsOf url: URL, measuringClips: Bool = false) throws -> GLTFModel {
+    /// `keepingOutline`：留下全部顶点和三角面（`GLTFModel.outline`），算轮廓用。
+    static func load(contentsOf url: URL, measuringClips: Bool = false, keepingOutline: Bool = false) throws -> GLTFModel {
         let file = try Data(contentsOf: url)
         let (json, bin) = try split(file)
         let doc = try JSONDecoder().decode(GLTFDocument.self, from: json)
@@ -39,7 +40,7 @@ enum GLTFLoader {
             }
         }
         let builder = GLTFSceneBuilder(doc: doc, reader: GLTFAccessorReader(doc: doc, buffers: buffers), fileURL: url, vrm: vrm)
-        return builder.build(measuringClips: measuringClips)
+        return builder.build(measuringClips: measuringClips, keepingOutline: keepingOutline)
     }
 
     /// GLB：12 字节头 + JSON 块 + BIN 块；不是 GLB 就当 .gltf（整份是 JSON）。
@@ -105,14 +106,18 @@ final class GLTFModel {
     let vrm: VRMRig?
     /// 每个片段播放时的外框（模型根的坐标系），取景用；没要求量的、VRM（按身高取景）是空的。
     let clipBounds: [String: GLTFBounds]
+    /// 全部顶点和三角面；只有要求留下时才有（见 `GLTFLoader.load`）。
+    let outline: GLTFOutline?
     /// 人形手里拿的东西（素材库的动作才有）。
     private let props: VRMPropRack?
 
-    init(root: SCNNode, clips: [String: GLTFClip], vrm: VRMRig? = nil, clipBounds: [String: GLTFBounds] = [:]) {
+    init(root: SCNNode, clips: [String: GLTFClip], vrm: VRMRig? = nil, clipBounds: [String: GLTFBounds] = [:],
+         outline: GLTFOutline? = nil) {
         self.root = root
         self.clips = clips
         self.vrm = vrm
         self.clipBounds = clipBounds
+        self.outline = outline
         props = vrm.map { VRMPropRack(rig: $0, root: root) }
     }
 
@@ -509,7 +514,7 @@ private struct GLTFSceneBuilder {
         self.vrm = vrm
     }
 
-    func build(measuringClips: Bool) -> GLTFModel {
+    func build(measuringClips: Bool, keepingOutline: Bool) -> GLTFModel {
         let specs = doc.nodes ?? []
         let nodes = specs.map(makeNode)
         var hasParent = [Bool](repeating: false, count: nodes.count)
@@ -531,7 +536,8 @@ private struct GLTFSceneBuilder {
                 guard let (child, morphMap) = makePrimitive(primitive, skin: skin, meshWorld: nodes[i].simdWorldTransform,
                                                             nodes: nodes, morphTargets: morphTargets[meshIndex] ?? [],
                                                             materials: &materialCache,
-                                                            meshNode: nodes[i], outline: &outline) else { continue }
+                                                            meshNode: nodes[i], outline: &outline,
+                                                            wholeOutline: keepingOutline) else { continue }
                 if !morphMap.isEmpty { morphs[meshIndex, default: []].append((child, morphMap)) }
                 if child.skinner != nil {
                     skinned.append(child)
@@ -559,7 +565,8 @@ private struct GLTFSceneBuilder {
         }
         return GLTFModel(root: root, clips: clips, vrm: rig,
                          clipBounds: measuringClips && rig == nil
-                             ? clips.compactMapValues { outline.bounds(root: root, clip: $0) } : [:])
+                             ? clips.compactMapValues { outline.bounds(root: root, clip: $0) } : [:],
+                         outline: keepingOutline && rig == nil ? outline : nil)
     }
 
     private func makeNode(_ spec: GLTFNode) -> SCNNode {
@@ -593,7 +600,7 @@ private struct GLTFSceneBuilder {
     private func makePrimitive(_ primitive: GLTFPrimitive, skin: GLTFSkin?, meshWorld: simd_float4x4, nodes: [SCNNode],
                                morphTargets: Set<Int>,
                                materials: inout [Int: SCNMaterial], meshNode: SCNNode,
-                               outline: inout GLTFOutline) -> (SCNNode, [Int: Int])? {
+                               outline: inout GLTFOutline, wholeOutline: Bool) -> (SCNNode, [Int: Int])? {
         let attributes = primitive.attributes ?? [:]
         guard (primitive.mode ?? 4) == 4,
               reader.componentCount(attributes["POSITION"]) == 3,
@@ -618,7 +625,10 @@ private struct GLTFSceneBuilder {
                             weights: data.weights, joints: data.joints)
             skinning = data
         }
-        if vrm == nil { outline.parts.append(Self.outlinePart(positions: positions, skinning: skinning, meshNode: meshNode)) }
+        if vrm == nil {
+            outline.parts.append(Self.outlinePart(positions: positions, skinning: skinning, meshNode: meshNode,
+                                                  triangles: wholeOutline ? indices : nil))
+        }
         let finalNormals = normals ?? Self.computeNormals(positions: positions, indices: indices)
         var sources = [
             Self.source(positions, semantic: .vertex, components: 3),
@@ -685,19 +695,22 @@ private struct GLTFSceneBuilder {
         return (node, morphMap)
     }
 
-    /// 均匀抽一部分顶点；没蒙皮的网格整个跟着它的节点走。
-    private static func outlinePart(positions: [Float], skinning: Skinning?, meshNode: SCNNode) -> GLTFOutline.Part {
+    /// 均匀抽一部分顶点（给了 `triangles` 就全留下，连三角面一起）；没蒙皮的网格整个跟着它的节点走。
+    private static func outlinePart(positions: [Float], skinning: Skinning?, meshNode: SCNNode,
+                                    triangles: [UInt32]?) -> GLTFOutline.Part {
         let count = positions.count / 3
-        let picked = Array(stride(from: 0, to: count, by: max(1, (count + GLTFOutline.maxVertices - 1) / GLTFOutline.maxVertices)))
+        let picked = Array(stride(from: 0, to: count, by: triangles != nil ? 1 : max(1, (count + GLTFOutline.maxVertices - 1) / GLTFOutline.maxVertices)))
         let points = picked.map { SIMD3(positions[$0 * 3], positions[$0 * 3 + 1], positions[$0 * 3 + 2]) }
         guard let skinning else {
             return GLTFOutline.Part(bones: [meshNode], inverseBinds: [matrix_identity_float4x4], positions: points,
-                                    joints: points.map { _ in .zero }, weights: points.map { _ in SIMD4(1, 0, 0, 0) })
+                                    joints: points.map { _ in .zero }, weights: points.map { _ in SIMD4(1, 0, 0, 0) },
+                                    triangles: triangles ?? [])
         }
         return GLTFOutline.Part(
             bones: skinning.bones, inverseBinds: skinning.inverseBinds, positions: points,
             joints: picked.map { SIMD4(skinning.joints[$0 * 4], skinning.joints[$0 * 4 + 1], skinning.joints[$0 * 4 + 2], skinning.joints[$0 * 4 + 3]) },
-            weights: picked.map { SIMD4(skinning.weights[$0 * 4], skinning.weights[$0 * 4 + 1], skinning.weights[$0 * 4 + 2], skinning.weights[$0 * 4 + 3]) }
+            weights: picked.map { SIMD4(skinning.weights[$0 * 4], skinning.weights[$0 * 4 + 1], skinning.weights[$0 * 4 + 2], skinning.weights[$0 * 4 + 3]) },
+            triangles: triangles ?? []
         )
     }
 
