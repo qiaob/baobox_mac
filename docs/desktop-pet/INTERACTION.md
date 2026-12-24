@@ -95,4 +95,4 @@ NotifyCenter.shared.post(Notice(
 
 - 会议提醒（#42）直接用 sticky +「进入会议 / 稍后 / 取消」。
 - 二次元形象：已做，VRM 3D（MToon 卡通光影近似 + 程序化人形动作 + 表情），见 `VRM.md`。头发 / 裙摆物理（spring bone）、描边、视线跟随鼠标、口型还没做。
-- 宠物命中区仍是整个窗口矩形（按模型投影精确命中待补）。
+- 宠物命中区：3D 形象按身子算，旁边的空白点击穿透 —— 人形按骨骼投影，其他模型查事先算好的轮廓（每个动作 × 5 个朝向一张 48 × 48 的格子图；第一次显示时后台算一次，存在 `~/Library/Caches/com.baobox.app/PetSilhouettes/`，模型文件或取景变了才重算；`PetSilhouette`）。2D 帧图仍是整个窗口。

@@ -6,9 +6,8 @@ import simd
 /// 躯干和手臂直接用动捕的朝向；腿按动捕的踝轨迹交给 `VRMMotion.plantFoot` 解，换成任何身材脚都踩在地上、不打滑。
 /// 程序做的走路试用反馈「像机器人」（2026-11），换成了这个；读不到资源时还用程序做的 `walk`。
 enum VRMMocap {
-    /// 片段名 → 资源名。三种走法按场景换（PetGait）：平时女性化，心情好时开心，活泼时孩子气。
+    /// 片段名 → 资源名。走法按场景换（PetGait）：心情好时开心，活泼时孩子气；平时的走路用素材库的（VRMLibraryMotion）。
     static let walks: [String: String] = [
-        "walk_feminine": "mocap-walk-feminine",
         "walk_happy": "mocap-walk-happy",
         "walk_childish": "mocap-walk-childish",
     ]

@@ -42,8 +42,6 @@ enum PetCatalog {
 
     static let builtIn: [PetPackInfo] = [
         PetPackInfo(id: "plush-cat", name: L("pet.pack.plush-cat"), credit: "BabyPurrPal", files: []),
-        PetPackInfo(id: "plush-dog", name: L("pet.pack.plush-dog"), credit: "BabyPurrPal", files: []),
-        PetPackInfo(id: "plush-bunny", name: L("pet.pack.plush-bunny"), credit: "BabyPurrPal", files: []),
     ]
 
     static let downloadable: [PetPackInfo] = [

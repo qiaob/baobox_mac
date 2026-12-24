@@ -19,9 +19,9 @@ enum VRMMotion {
     /// 手指两版命名都列上（0.x 拇指是 Proximal / Intermediate / Distal，1.0 是 Metacarpal / Proximal / Distal）。
     static let animatedBones: [String] = {
         var names = [
-            "hips", "spine", "chest", "neck", "head", "leftShoulder", "rightShoulder",
+            "hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder",
             "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm", "leftHand", "rightHand",
-            "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot",
+            "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot", "leftToes", "rightToes",
         ]
         for side in ["left", "right"] {
             for finger in ["Thumb", "Index", "Middle", "Ring", "Little"] {
@@ -191,9 +191,10 @@ enum VRMMotion {
     }
 
     static func clips(for rig: VRMRig) -> [String: GLTFClip] {
-        var out: [String: GLTFClip] = [:]
+        // 素材库有的用素材库的（docs/desktop-pet/MOTIONS.md），同名的程序化动作就不采样了。
+        var out = VRMLibraryMotion.clips(for: rig)
         // 动捕走路（VRMMocap）和程序化动作一样采样成动画。
-        for definition in definitions(body: rig.body) + VRMMocap.definitions(body: rig.body) {
+        for definition in definitions(body: rig.body) + VRMMocap.definitions(body: rig.body) where out[definition.name] == nil {
             out[definition.name] = makeClip(definition, rig: rig)
         }
         return out
@@ -1814,6 +1815,8 @@ struct VRMBody {
     /// 身高（静止时整个模型外包框的高度，与取景用的高度一致）。
     var height: Float = 1.3
     var hipsHeight: Float = 0.65
+    /// 头（头骨到头顶）占身高的比例：分动漫体型和 Q 版。
+    var headShare: Float = 0.15
     /// hips 关节比大腿根（upperLeg）高多少。
     var hipToLeg: Float = 0.03
     var thigh: Float = 0.25

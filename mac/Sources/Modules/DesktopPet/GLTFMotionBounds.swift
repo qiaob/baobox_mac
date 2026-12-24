@@ -33,6 +33,8 @@ struct GLTFOutline {
         /// 每个顶点四个关节 / 权重。
         let joints: [SIMD4<UInt16>]
         let weights: [SIMD4<Float>]
+        /// 三角面（`positions` 的下标）；只有顶点没抽样时才有。
+        var triangles: [UInt32] = []
     }
 
     /// 一个图元最多抽这么多个顶点：外形量个大概就够。
@@ -46,33 +48,39 @@ struct GLTFOutline {
         var lo = SIMD3<Float>(repeating: .infinity)
         var hi = SIMD3<Float>(repeating: -.infinity)
         for k in 0..<max(samples, 1) {
-            let locals = Self.locals(of: clip, at: Double(k) / Double(max(samples, 1)))
-            var worlds: [ObjectIdentifier: simd_float4x4] = [:]
-            func world(_ node: SCNNode) -> simd_float4x4 {
-                if node === root { return matrix_identity_float4x4 }
-                let key = ObjectIdentifier(node)
-                if let known = worlds[key] { return known }
-                let local = locals[key] ?? node.simdTransform
-                let result = node.parent.map { simd_mul(world($0), local) } ?? local
-                worlds[key] = result
-                return result
-            }
-            for part in parts {
-                let matrices = zip(part.bones, part.inverseBinds).map { simd_mul(world($0), $1) }
-                for v in part.positions.indices {
-                    let p = SIMD4(part.positions[v], 1)
-                    var sum = SIMD4<Float>.zero
-                    for j in 0..<4 where part.weights[v][j] > 0 {
-                        sum += part.weights[v][j] * simd_mul(matrices[Int(part.joints[v][j])], p)
-                    }
-                    let q = SIMD3(sum.x, sum.y, sum.z)
-                    lo = simd_min(lo, q)
-                    hi = simd_max(hi, q)
-                }
+            for q in vertices(root: root, clip: clip, at: Double(k) / Double(max(samples, 1))).joined() {
+                lo = simd_min(lo, q)
+                hi = simd_max(hi, q)
             }
         }
         guard lo.x <= hi.x, (hi - lo).max() < 1e6 else { return nil }
         return GLTFBounds(lo: lo, hi: hi)
+    }
+
+    /// 片段播到 `progress`（0…1）时每个部分各顶点的位置（模型根的坐标系），与 `parts` 一一对应。
+    func vertices(root: SCNNode, clip: GLTFClip, at progress: Double) -> [[SIMD3<Float>]] {
+        let locals = Self.locals(of: clip, at: progress)
+        var worlds: [ObjectIdentifier: simd_float4x4] = [:]
+        func world(_ node: SCNNode) -> simd_float4x4 {
+            if node === root { return matrix_identity_float4x4 }
+            let key = ObjectIdentifier(node)
+            if let known = worlds[key] { return known }
+            let local = locals[key] ?? node.simdTransform
+            let result = node.parent.map { simd_mul(world($0), local) } ?? local
+            worlds[key] = result
+            return result
+        }
+        return parts.map { part in
+            let matrices = zip(part.bones, part.inverseBinds).map { simd_mul(world($0), $1) }
+            return part.positions.indices.map { v in
+                let p = SIMD4(part.positions[v], 1)
+                var sum = SIMD4<Float>.zero
+                for j in 0..<4 where part.weights[v][j] > 0 {
+                    sum += part.weights[v][j] * simd_mul(matrices[Int(part.joints[v][j])], p)
+                }
+                return SIMD3(sum.x, sum.y, sum.z)
+            }
+        }
     }
 
     /// 片段播到 `progress`（0…1）时，被它驱动的节点的局部变换。

@@ -84,6 +84,7 @@ final class PetController: ObservableObject, NotifyPresenting {
         }
         panel.onDragState = { [weak self] dragging in self?.engine.setDragged(dragging) }
         engine.petSize = side
+        modelView.onAct = { [weak self] duration in self?.engine.occupy(for: duration) }
         engine.onPose = { [weak self] pose, origin in
             guard let self, let panel = self.panel else { return }
             // 站在窗口上 / 在空中时窗口列表刷得勤一些，窗口被拖动时跟得上。
@@ -390,6 +391,7 @@ final class PetController: ObservableObject, NotifyPresenting {
     private var animatesEntrance: Bool { PetSettings.entranceAnimation && !isLent }
 
     private func beginChoreography() {
+        modelView.stagingAllowed = false
         guard let panel else { return }
         if !isChoreographing {
             choreographyHome = engine.origin
@@ -403,6 +405,7 @@ final class PetController: ObservableObject, NotifyPresenting {
 
     /// 播完（或被打断不再播）：外观复原，位置放回 `home`，恢复鼠标、气泡与头顶挂件。
     private func endChoreography(restoreHome: Bool) {
+        modelView.stagingAllowed = true
         guard isChoreographing else { return }
         isChoreographing = false
         let home = choreographyHome
@@ -550,7 +553,7 @@ final class PetController: ObservableObject, NotifyPresenting {
     // MARK: - 启用 / 尺寸
 
     /// 宠物窗边长。VRM 人形又高又瘦，方窗里只占一小条：窗口放大 1.55 倍（docs/desktop-pet/VRM.md §6），
-    /// 人身以外的地方点击穿透（见 updateClickThrough），大窗口不挡下面的东西。
+    /// 身子以外的地方点击穿透（见 updateClickThrough），大窗口不挡下面的东西。
     private var panelSide: CGFloat {
         let humanoid = shownModelID != nil && modelView.isHumanoid
         return (104 * CGFloat(PetSettings.size) * (humanoid ? 1.55 : 1)).rounded()
@@ -716,7 +719,7 @@ final class PetController: ObservableObject, NotifyPresenting {
     private func updateClickThrough() {
         guard let panel, !isLent, !isChoreographing, panel.isVisible, !panel.isTracking else { return }
         var ignore = false
-        if shownModelID != nil, modelView.isHumanoid {
+        if shownModelID != nil {
             let mouse = NSEvent.mouseLocation
             if panel.frame.contains(mouse) {
                 let point = modelView.convert(panel.convertPoint(fromScreen: mouse), from: nil)
@@ -860,7 +863,7 @@ final class PetController: ObservableObject, NotifyPresenting {
         }
         // 被摸、被戳：高兴一阵，接下来走路蹦蹦跳跳的（MOCAP.md §3）。
         engine.cheer()
-        say(Self.line(for: used))
+        say(Self.line(for: shownModelID != nil && duration != nil && modelView.actedWithWeapon ? "weapon" : used))
     }
 
     /// 宠物说一句话：一条 2 秒的轻提示，不进通知历史。
@@ -875,6 +878,7 @@ final class PetController: ObservableObject, NotifyPresenting {
         case "poke": lines = [L("pet.line.poke1"), L("pet.line.poke2"), L("pet.line.poke3"), L("pet.line.poke4")]
         case "highFive": lines = [L("pet.line.highFive1"), L("pet.line.highFive2")]
         case "pet": lines = [L("pet.line.pet1"), L("pet.line.pet2")]
+        case "weapon": lines = [L("pet.line.weapon1"), L("pet.line.weapon2")]
         default: lines = []
         }
         return lines.randomElement() ?? ""

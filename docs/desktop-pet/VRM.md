@@ -57,14 +57,17 @@ VRoid 等工具做的 VRM 模型（`.vrm` 就是带扩展的 GLB）放进形象�
 
 ### 4.2 片段
 
+> 2026-12-24 起，`idle` / `walk` / `run` / `wave` / `bow` / `dance` / `cheer` / `nod` / `jump` 由 3d-resources 动作库的同名动作顶替，
+> 下表里它们只是动作包读不到时的后备；另加看书、弹吉他、舞刀弄枪等。见 [MOTIONS.md](MOTIONS.md)。
+
 每个片段是「骨骼旋转 + hips 位移 + 表情权重」随时间的函数，按 30 fps 采样成 `CAKeyframeAnimation`，
 装进现有的 `GLTFClip`（引擎的播放、淡入淡出、锁定逻辑一行不改）。表情轨用 `morpher.weights[i]` 关键路径挂在同一片段里。
 
 | 片段 | 用途 | 内容 |
 |---|---|---|
 | `idle` | 待机（循环 4 s） | 手臂自然下垂、肘微弯；胸口起伏，重心左右轻移，头微摆 |
-| `walk` | 走路的后备（循环 1.3 s） | 程序做的：大腿前后摆、膝盖在摆动相弯曲，手臂反向摆。试用反馈「僵硬、像机器人」，平时不用，只在动捕资源读不到时用 |
-| `walk_feminine` / `walk_happy` / `walk_childish` | 走路（循环） | **真人动捕**（MOCAP.md）：平时女性化地走，心情好时开心地走，活泼时孩子气地走 |
+| `walk` | 走路的后备（循环 1.3 s） | 程序做的：大腿前后摆、膝盖在摆动相弯曲，手臂反向摆。试用反馈「僵硬、像机器人」，只在动作包读不到时用 |
+| `walk_happy` / `walk_childish` | 走路（循环） | **真人动捕**（MOCAP.md）：心情好时开心地走，活泼时孩子气地走 |
 | `run` | 赶路（循环 0.7 s） | 前倾，手臂弯约 90° 前后大摆，大步，两步之间腾空 |
 | `squat_down` / `squat` / `squat_up` | 歇脚：蹲（**2026-11-08 停用**，用户嫌丑） | 两手先按住裙子往下蹲，蹲稳了抱膝轻晃；起身前先按住裙子。片段留着，`squatting` 仍是 `sleep`、`sit_ground_down` 蹲下去的前半段 |
 | `sit_ground_down` / `sit_ground` / `sit_ground_up` | 歇脚：坐地 | 蹲下、跪落成鸭子坐，双手搭在两腿中间的裙子上晃身子；倒着站起 |
@@ -151,7 +154,7 @@ lit   = linearstep(-1 + toony, 1 - toony, ndl + shift)
   （试用反馈「站着的时候脚左右摇晃」）。走路、跳、转圈、被拎起、跺脚那只脚不钉。
 - **只有人身上接点击**（试用反馈「点人旁边也能拖动」）：每秒 20 次按此刻动画里各骨骼的屏幕投影判断鼠标在不在人身上
   （头一个圆、躯干一段胶囊、四肢各两段），不在就让宠物窗不接鼠标，点击落到下面的窗口。拖拽中不切换；
-  毛绒 / 2D 形象仍是整个窗口（`PetController.updateClickThrough`、`PetModelView.hitsBody`）。
+  其他 3D 形象按画面轮廓算，2D 形象仍是整个窗口（`PetController.updateClickThrough`、`PetModelView.hitsBody`）。
 
 ## 7. 可下载形象
 
