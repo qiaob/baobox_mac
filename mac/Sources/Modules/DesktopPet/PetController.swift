@@ -126,11 +126,6 @@ final class PetController: ObservableObject, NotifyPresenting {
         engine.start(at: origin)
         startSettler()
         observeSystem()
-        // 3D 形象在后台读（VRM 要好几秒）：读好再出场，不先拿占位图跳一遍。期间的通知排队。
-        if PetSettings.enabled, loadingModelID != nil {
-            switchingCharacter = true
-            bubble.setSuspended(true)
-        }
         applyVisibility()
         if PetSettings.enabled { startClickThroughTracking() }
     }
@@ -145,7 +140,7 @@ final class PetController: ObservableObject, NotifyPresenting {
     /// 屏外的地方碍事分是 0、settler 不会挪它，就再也回不来了。不在任何屏上就放到最近那块屏的可见区里。
     private func rescueIfOffscreen() {
         guard let panel, !engine.isOnScreen, !isChoreographing, !isLent else { return }
-        let side = panelSide
+        let side = panel.frame.width
         let center = NSPoint(x: engine.origin.x + side / 2, y: engine.origin.y + side / 2)
         guard let screen = PetEngine.nearestScreen(to: center) else { return }
         let visible = screen.visibleFrame
@@ -575,8 +570,14 @@ final class PetController: ObservableObject, NotifyPresenting {
             if clickThroughTimer == nil { startClickThroughTracking() }
             configureRange()
             if shownModelID != nil { modelView.setActive(true) }
+            loadModelBeforeEntrance()
             if switchingCharacter { return }   // 新形象读好后自己出场
             let leaving = isChoreographing && engine.state == .leaving
+            // 退场途中换过形象：原来那次退场不会再收尾了，在这里补上（3D 的读好再换，旧形象先出场）。
+            if leaving, characterChangePending {
+                characterChangePending = false
+                applyCharacter()
+            }
             if !panel.isVisible || leaving {
                 playEntrance()
             } else {
@@ -584,6 +585,8 @@ final class PetController: ObservableObject, NotifyPresenting {
                 updateAccessory()
             }
         } else {
+            // 正在换形象时被关掉：记着，退场没播完又打开的话接着换；播完收起了就不用（打开时按最新的选择读）。
+            if switchingCharacter { characterChangePending = true }
             switchingCharacter = false
             radial.close(animated: false)
             // 还挂着 / 还在排队的不丢：转成系统通知（按钮照样能点，#144），其余收起。
@@ -614,6 +617,30 @@ final class PetController: ObservableObject, NotifyPresenting {
         clickThroughTimer?.invalidate()
         clickThroughTimer = nil
         configureRange()
+        unloadModel()
+    }
+
+    /// 要出场了，3D 形象却还没读（宠物关着时不读）或正在读：读好再出场，不先拿占位图跳一遍。期间的通知排队。
+    private func loadModelBeforeEntrance() {
+        guard let panel, !panel.isVisible, !isLent else { return }
+        if loadingModelID == nil, shownModelID == nil { applyCharacter() }
+        guard loadingModelID != nil else { return }
+        switchingCharacter = true
+        bubble.setSuspended(true)
+    }
+
+    /// 宠物关着：把 3D 形象放掉（一个 VRM 连贴图占 200 MB 以上），正在读的也作废；打开时再读（约 1 秒）。
+    /// 窗口大小不动，读回来同一个形象时位置不变。借给休息画面期间不放，还回来会再走一遍 hidePet。
+    private func unloadModel() {
+        guard !isLent else { return }
+        characterChangePending = false
+        loadingModelID = nil
+        guard shownModelID != nil else { return }
+        modelView.setPackage(nil, model: nil)
+        modelView.setActive(false)
+        // 熄屏时停下、还没等到醒来就被放掉的话，醒来那一步认不到它；这里先复位。
+        modelView.suspended = false
+        shownModelID = nil
     }
 
     /// 按尺寸设置与当前形象调整宠物窗：底边中点不动（换成更大的 VRM 窗时脚还踩在原地），不出屏。
@@ -1105,8 +1132,8 @@ final class PetController: ObservableObject, NotifyPresenting {
         playExit(quick: false) { [weak self] in
             guard let self else { return }
             guard self.switchingCharacter else {
-                // 退场途中宠物被关掉了：窗口已收起，3D 渲染也停掉。
-                if !PetSettings.enabled, self.shownModelID != nil { self.modelView.setActive(false) }
+                // 退场途中宠物被关掉了：窗口已收起，其余的也停掉、3D 形象放掉。
+                if !PetSettings.enabled { self.hidePet() }
                 return
             }
             self.applyCharacter()
@@ -1144,6 +1171,11 @@ final class PetController: ObservableObject, NotifyPresenting {
             }
             // 模型在后台读（VRM 一读就是好几秒，docs/desktop-pet/VRM.md §6），读好之前旧形象照常显示。
             guard loadingModelID != package.id else { return }
+            // 宠物关着不读：打开时 applyVisibility 再读（loadModelBeforeEntrance）。
+            guard PetSettings.enabled else {
+                if panel?.isVisible == true { characterChangePending = true } else { unloadModel() }
+                return
+            }
             loadingModelID = package.id
             PetModelView.loadModel(for: package) { [weak self] model in
                 MainActor.assumeIsolated {
