@@ -4,13 +4,16 @@
 还是「像个机器人一样」，要求找开源的方案。结论：走路换成**开源的真人动作捕捉数据**，按腿长换算到 VRM 骨骼上；
 用户看了 6 种风格的预览，要求「孩子气、女性化、开心都做上，不同场景用不同的」。
 
+> 2026-12-24：平时的走法（`calm`）换成了 3d-resources 动作库的走路（[MOTIONS.md](MOTIONS.md)），女性化那段数据已删；
+> 开心、孩子气两段动作库里没有对应的，继续用动捕。
+
 ## 1. 数据
 
 - 来源：万代南梦宫研究所开源的 [Bandai-Namco-Research-Motiondataset](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset)
   的 Dataset 1（同一个演员按 15 种风格做 20 种动作，BVH，30 fps）。
 - 许可：**CC BY-NC 4.0**（署名、非商业，允许改编和再分发）。Baobox 是免费工具，可以用；打包的数据文件里写着出处与许可，
-  本文档是署名。将来如果有商业分发，这三段要换成可商用的数据（例如 CC BY 4.0 的 100STYLE）。
-- 用的三段：`dataset-1_walk_feminine_001`（女性化）、`dataset-1_walk_happy_001`（开心）、`dataset-1_walk_childish_001`（孩子气）。
+  本文档是署名。将来如果有商业分发，这两段要换成可商用的数据（例如 CC BY 4.0 的 100STYLE）。
+- 用的两段：`dataset-1_walk_happy_001`（开心）、`dataset-1_walk_childish_001`（孩子气）。
   原始 BVH 不进仓库，用 GitHub 上的直链下载（`dataset/Bandai-Namco-Research-Motiondataset-1/data/<名字>.bvh`）。
 
 ## 2. 换算（`mac/scripts/mocap/convert_bvh.py`，离线跑一次）
@@ -31,7 +34,7 @@
 
 ## 3. 运行时（`VRMMocap`、`PetGait`）
 
-- `VRMMocap.definitions(body:)` 给每段生成一个 `VRMMotion.Definition`（`walk_feminine` / `walk_happy` / `walk_childish`），
+- `VRMMocap.definitions(body:)` 给每段生成一个 `VRMMotion.Definition`（`walk_happy` / `walk_childish`），
   和程序化动作一起采样成动画（`VRMMotion.clips`）：
   - 躯干、手臂：世界旋转逐级换成相对父骨骼的局部旋转；
   - 腿：动捕的踝位置 × 这个身材的腿长，换成相对 plantFoot 静止解的偏移，交给 `VRMMotion.plantFoot` 解 ——
@@ -40,14 +43,13 @@
 
 | 走法（`PetGait`） | 片段 | 什么时候 | 速度（腿长 / 秒） |
 |---|---|---|---|
-| `calm` | 女性化 | 平时：闲逛、走去空地待着 | 1.15 |
+| `calm` | 动作库的 `walk` | 平时：闲逛、走去空地待着 | 写在动作包里（MOTIONS.md §2） |
 | `happy` | 开心 | 心情好：刚被摸 / 戳、来了通知、你回到电脑前（她从睡着醒来），之后 40 秒内开始的走路 | 1.78 |
 | `playful` | 孩子气 | 「活泼」档自己溜达；「适中」档的闲逛约四次里一次 | 1.20 |
 
 - 走法在**开始走的那一刻**挑（`PetEngine.pickGait`），走的途中不换；新的一趟换了走法，渲染层淡过去（0.25 s）。
-- 赶路（挡住正在用的窗口要让开）还是跑步（`run`，程序化），速度按跑步步幅（`runSpeed`）。
+- 赶路（挡住正在用的窗口要让开）还是跑步（`run`，动作库的），速度按跑步步幅（`runSpeed`）。
 - 读不到资源（或不是 VRM）时退回原来的程序化 `walk`，速度用 `VRMMotion.groundSpeed`。
-- 斜着走的楼梯接进来之前，上下踩台阶先用平常的走路片段（`climb` 映射到 `walk_feminine`）。
 
 ## 4. 怎么加一种走法
 

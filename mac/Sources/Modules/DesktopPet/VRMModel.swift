@@ -276,6 +276,7 @@ final class VRMRig {
         // 身高 = 整个模型静止时外包框的高度，与 PetModelView.fit 取景缩放到 1.26 的是同一个高度（踏台阶的每级高度按它的比例算）。
         let (lo, hi) = root.boundingBox
         body.height = max(Float(hi.y - lo.y), 0.1)
+        if let head = position("head") { body.headShare = min(max(1 - head.y / body.height, 0), 1) }
         if let upper = position("leftUpperLeg"), let lower = position("leftLowerLeg"), let foot = position("leftFoot") {
             body.hipToLeg = max(hipsPosition.y - upper.y, 0)
             body.thigh = max(simd_distance(upper, lower), 0.05)

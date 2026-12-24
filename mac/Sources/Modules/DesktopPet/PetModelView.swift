@@ -30,8 +30,8 @@ struct PetModelSpec {
     var leaveClips: [String] = []
     /// 待机站姿（循环片段）：长时间站着时和平常的 idle 轮换（docs/desktop-pet/SETTLE.md §5.1）。
     var idleStances: [String] = []
-    /// 偶尔来一段的大动作（自娱自乐），比普通小动作少见。
-    var bigFidgets: [String] = []
+    /// 偶尔来一段的大动作（自娱自乐），比普通小动作少见；每个是依次播的一串片段。
+    var bigFidgets: [[String]] = []
     /// 按动作播放时实际占的地方取景（3D 素材库装的形象，docs/desktop-pet/LIBRARY.md §5）；其余按静止姿势。
     var fitsMotion = false
 
@@ -121,9 +121,8 @@ extension PetModelSpec {
         var spec = PetModelSpec(
             url: url,
             clips: [
-                // 走路用动捕的（docs/desktop-pet/MOCAP.md）：平时这段，心情好 / 活泼时换另外两段（见 gaitClips）。
-                // 资源读不到时 resolvedClips 按名字回退到程序做的 walk。
-                "idle": PetClipSpec(clip: "idle"), "walk": PetClipSpec(clip: "walk_feminine"), "happy": PetClipSpec(clip: "wave"),
+                // idle / walk / wave / run… 是素材库的动作（docs/desktop-pet/MOTIONS.md），心情好 / 活泼时走路换动捕的两段（见 gaitClips）。
+                "idle": PetClipSpec(clip: "idle"), "walk": PetClipSpec(clip: "walk"), "happy": PetClipSpec(clip: "wave"),
                 "sleep": PetClipSpec(clip: "sleep", hold: true), "drag": PetClipSpec(clip: "drag"),
                 "jump": PetClipSpec(clip: "jump_up", hold: true), "fall": PetClipSpec(clip: "fall", loop: true),
                 "rest": PetClipSpec(clip: "lie_prone", loop: true),
@@ -131,10 +130,11 @@ extension PetModelSpec {
             // 原地小动作（docs/desktop-pet/SETTLE.md §5.2）：后八个是 2026-11 用户反馈「站着太单调」加的。
             fidgets: ["look_around", "tilt_head", "stretch", "side_bend", "flamingo", "hands_behind", "sway_hum", "yawn",
                       "rock_heels", "kick_ground", "fix_hair", "look_up", "hum_bounce", "arms_cross_tap",
-                      "neck_stretch", "peek"],
+                      "neck_stretch", "peek"] + PetActs.fidgets,
             interactions: [
-                "poke": [["giggle"], ["jump"], ["startled"], ["lean_laugh"], ["shy"], ["pout"]],
-                "highFive": [["high_five"], ["power_pose"], ["bow"], ["wave"]],
+                "poke": [["giggle"], ["jump"], ["startled"], ["lean_laugh"], ["shy"], ["pout"]] + PetActs.poked,
+                // 双击：多半是舞一段刀剑枪棍。
+                "highFive": [["high_five"], ["power_pose"], ["bow"], ["wave"]] + PetActs.greetings + PetActs.weapons,
                 "pet": [["nod"], ["shy"]],
                 "feed": [["sit_down", "sit_hold_eat", "stand_up"]],
                 "play": [["dance"], ["spin"], ["jumping_jacks"], ["boxing"], ["airplane"], ["twist_dance"], ["run_in_place"], ["cheer"]],
@@ -144,11 +144,11 @@ extension PetModelSpec {
             yawDegrees: yawDegrees,
             scale: scale
         )
-        spec.stateVariants = ["happy": ["wave", "big_wave", "raise_hand", "banzai", "ta_da"]]
+        spec.stateVariants = ["happy": ["wave", "big_wave", "raise_hand", "banzai", "ta_da"] + PetActs.notified]
         spec.fidgetInterval = 5...10
         spec.idleStances = ["idle_hands_behind", "idle_arms_crossed", "idle_hands_front", "idle_hip"]
-        spec.bigFidgets = ["dance", "twist_dance", "cheer", "power_pose", "airplane", "jumping_jacks", "spin",
-                           "run_in_place"]
+        spec.bigFidgets = [["dance"], ["twist_dance"], ["cheer"], ["power_pose"], ["airplane"], ["jumping_jacks"], ["spin"],
+                           ["run_in_place"]] + PetActs.daily + PetActs.weapons
         spec.enterClips = enterClips.isEmpty ? ["wave"] : enterClips
         spec.leaveClips = leaveClips.isEmpty ? ["bye"] : leaveClips
         return spec
@@ -222,7 +222,16 @@ final class PetModelView: SCNView {
     /// 出场 / 退场片段（模型里实际有的；缺任何一段就整串不用，回退到跳一下）。
     private var enterSequence: [GLTFClip] = []
     private var leaveSequence: [GLTFClip] = []
-    private var pendingSequence: [GLTFClip] = []
+    private var pendingSequence: [ClipStep] = []
+    /// 互动 / 表演的一步：一个片段连播几遍。
+    private typealias ClipStep = (clip: GLTFClip, times: Int)
+    /// 自己演起来了（看书、舞剑…）要多久：引擎这段时间站住，不溜达。
+    var onAct: ((TimeInterval) -> Void)?
+    /// 上一次互动演的是不是武器（控制器据此换台词）。
+    private(set) var actedWithWeapon = false
+    /// 装不下的动作临时用的大画布（PetActStage），与它是给哪个片段开的。
+    private var actStage: PetActStage?
+    private var stagedClip: String?
     private var lastState = "idle"
     /// 睡觉的片段播完后停渲染，省电（设计 §7.2）。实测 `scene.isPaused` 只停动画、不停渲染（仍 20 fps 画同一个姿势），
     /// 所以睡着时连 `isPlaying` 一起关（docs/desktop-pet/WAKE.md §3）。
@@ -231,7 +240,11 @@ final class PetModelView: SCNView {
     private var active = true
     /// 系统睡眠 / 熄屏期间（控制器设）：停掉渲染循环与动画时钟，醒来由 `restartAnimations` 从头接上。
     var suspended = false {
-        didSet { if suspended != oldValue { updateRenderLoop() } }
+        didSet {
+            guard suspended != oldValue else { return }
+            if suspended { closeStage(now: true) }
+            updateRenderLoop()
+        }
     }
     private var yaw: Float = .nan
     private var bounceY: Float = 0
@@ -256,14 +269,15 @@ final class PetModelView: SCNView {
     private var stance: GLTFClip?
     private var nextStanceAt = Date.distantFuture
     /// 偶尔来一段的大动作（跳舞、开合跳…），两分钟内最多一次。
-    private var bigFidgets: [GLTFClip] = []
+    private var bigFidgets: [[String]] = []
     private var lastBigFidgetAt = Date.distantPast
+    private var lastAct: [String] = []
     private var lastFidgetName = ""
     /// 赶路时的跑步片段（没有就把走路加快）。
     private var runClip: GLTFClip?
     /// 各种走法的走路片段（VRM 的动捕走路，docs/desktop-pet/MOCAP.md §3）；没有的走法用 clips["walk"]。
     private var gaitClips: [PetGait: GLTFClip] = [:]
-    private static let gaitClipNames: [PetGait: String] = [.calm: "walk_feminine", .happy: "walk_happy", .playful: "walk_childish"]
+    private static let gaitClipNames: [PetGait: String] = [.calm: "walk", .happy: "walk_happy", .playful: "walk_childish"]
     /// 跳 / 飞的片段（docs/desktop-pet/SETTLE.md §4.4，VRM 的程序化动作里有）：引擎报到哪一段就播哪一段。
     /// 没有这些片段的形象按老办法播 jump / fall / land。
     private var flightClips: [String: GLTFClip] = [:]
@@ -339,25 +353,31 @@ final class PetModelView: SCNView {
     }
 
     /// VRM 走路时宠物窗每秒该挪多少点，与步幅对上（脚踩在地上不打滑）；非 VRM 返回 nil（用默认速度）。
-    /// 平常的走法（动捕的那段，没有就是程序做的 walk）。
+    /// 平常的走法（素材库的那段，没有就是程序做的 walk）。
     func walkSpeed(viewHeight: CGFloat) -> CGFloat? {
         guard let rig = model?.vrm else { return nil }
-        let speed = VRMMocap.groundSpeed(clips["walk"]?.name ?? "", body: rig.body) ?? VRMMotion.groundSpeed(body: rig.body)
+        let clip = clips["walk"].flatMap { model?.clips[$0.name] }
+        let speed = clip.flatMap { Self.groundSpeed($0, body: rig.body) } ?? VRMMotion.groundSpeed(body: rig.body)
         return points(speed, viewHeight: viewHeight)
     }
 
-    /// 各种走法的速度（点 / 秒）：每段动捕走路步幅不同，宠物窗按各自的速度挪。
+    /// 走 / 跑的片段每秒前进多少（模型单位）；素材库的写在动作包里，动捕的按腿长算。
+    private static func groundSpeed(_ clip: GLTFClip, body: VRMBody) -> Float? {
+        clip.motion?.speed ?? VRMMocap.groundSpeed(clip.name, body: body)
+    }
+
+    /// 各种走法的速度（点 / 秒）：每段走路步幅不同，宠物窗按各自的速度挪。
     func gaitSpeeds(viewHeight: CGFloat) -> [PetGait: CGFloat] {
         guard let rig = model?.vrm else { return [:] }
         return gaitClips.compactMapValues { clip in
-            VRMMocap.groundSpeed(clip.name, body: rig.body).flatMap { points($0, viewHeight: viewHeight) }
+            Self.groundSpeed(clip, body: rig.body).flatMap { points($0, viewHeight: viewHeight) }
         }
     }
 
     /// 跑步的速度（点 / 秒，按跑步片段的步幅算）；没有跑步片段返回 nil（引擎把走路加快）。
     func runSpeed(viewHeight: CGFloat) -> CGFloat? {
-        guard let rig = model?.vrm, runClip != nil else { return nil }
-        return points(VRMMotion.runGroundSpeed(body: rig.body), viewHeight: viewHeight)
+        guard let rig = model?.vrm, let runClip else { return nil }
+        return points(Self.groundSpeed(runClip, body: rig.body) ?? VRMMotion.runGroundSpeed(body: rig.body), viewHeight: viewHeight)
     }
 
     /// 模型单位 / 秒 → 宠物窗点 / 秒（相机在模型处看到的高度 ↔ 视图高度）。
@@ -433,6 +453,7 @@ final class PetModelView: SCNView {
 
     /// 换形象（模型由 `loadModel` 读好）；package 或 model 为 nil = 清空。
     func setPackage(_ package: PetPackage?, model loaded: GLTFModel?) {
+        closeStage(now: true)
         if let currentClip, let model { model.stop(currentClip.clip, fadeOut: 0) }
         orientNode.childNodes.forEach { $0.removeFromParentNode() }
         model = nil
@@ -481,7 +502,7 @@ final class PetModelView: SCNView {
         stances = ([idleClip] + spec.idleStances.map { loaded.clips[$0] }).compactMap { $0 }
         stance = stances.first
         nextStanceAt = Date().addingTimeInterval(Double.random(in: 35...90))
-        bigFidgets = spec.bigFidgets.compactMap { loaded.clips[$0] }
+        bigFidgets = spec.bigFidgets.filter { $0.allSatisfy { loaded.clips[$0] != nil } }
         // 跑步、蹲、坐地只有 VRM 的程序化动作里有（毛绒 / 动物模型按名字也找不到就不用）。
         if loaded.vrm != nil {
             runClip = loaded.clips["run"]
@@ -551,7 +572,8 @@ final class PetModelView: SCNView {
         guard let model, let options = interactions[kind] else { return nil }
         let fresh = options.filter { $0.first != currentClip?.clip.name }
         guard let option = fresh.randomElement() ?? options.randomElement() else { return nil }
-        return play(sequence: option.compactMap { model.clips[$0] })
+        actedWithWeapon = PetActs.weapons.contains(option)
+        return play(sequence: steps(PetActs.modern(option) { model.clips[$0] != nil }))
     }
 
     /// 从打盹醒来那一下（起身 + 伸懒腰 / 打哈欠 / 招手）最长要多久：引擎这段时间里不溜达、不歇脚。没有就 0.5 秒。
@@ -564,9 +586,9 @@ final class PetModelView: SCNView {
     @discardableResult
     func performClips(_ names: [String]) -> TimeInterval? {
         guard let model, !names.isEmpty else { return nil }
-        let sequence = names.compactMap { model.clips[$0] }
-        guard sequence.count == names.count else { return nil }
-        return play(sequence: sequence)
+        let names = PetActs.modern(names) { model.clips[$0] != nil }
+        guard names.allSatisfy({ model.clips[$0] != nil }) else { return nil }
+        return play(sequence: steps(names))
     }
 
     /// 有没有出场 / 退场片段（编排据此决定要不要留时间给它）。
@@ -579,7 +601,7 @@ final class PetModelView: SCNView {
     func performEntrance(leaving: Bool) -> TimeInterval? {
         let sequence = leaving ? leaveSequence : enterSequence
         guard !sequence.isEmpty else { return nil }
-        return play(sequence: sequence)
+        return play(sequence: sequence.map { ($0, 1) })
     }
 
     /// 出场 / 退场时的形变（以脚底为原点横竖缩放，落地压扁一下）。VRM 有自己的落地片段，不用它。
@@ -662,28 +684,34 @@ final class PetModelView: SCNView {
         return phase == "lounge_up" && now < clipLockedUntil
     }
 
-    private func play(sequence: [GLTFClip], fade: CGFloat = 0.15) -> TimeInterval? {
+    private func steps(_ names: [String]) -> [ClipStep] {
+        PetActs.steps(names).compactMap { step in model?.clips[step.name].map { ($0, step.times) } }
+    }
+
+    private func play(sequence: [ClipStep], fade: CGFloat = 0.15) -> TimeInterval? {
         // 坐着 / 蹲着时被戳、来提醒：先站起来再做。
         var sequence = sequence
         if currentClip?.state == "lounge" || currentClip?.state == "lounge_down", let up = lounge?.up {
-            sequence.insert(up, at: 0)
+            sequence.insert((up, 1), at: 0)
         }
         guard let model, let first = sequence.first else { return nil }
         if let current = currentClip?.clip { model.stop(current, fadeOut: fade) }
-        model.play(first, loop: false, hold: false, fadeIn: fade)
-        currentClip = ("interact", first)
+        model.play(first.clip, loop: false, hold: false, fadeIn: fade, times: first.times)
+        currentClip = ("interact", first.clip)
         currentLoops = false
         currentSpeed = 1
-        clipLockedUntil = Date().addingTimeInterval(first.duration)
+        clipLockedUntil = Date().addingTimeInterval(first.clip.duration * Double(first.times))
         pendingSequence = Array(sequence.dropFirst())
         dozing = false
         updateRenderLoop()
-        return sequence.reduce(0) { $0 + $1.duration }
+        updateStage()
+        return sequence.reduce(0) { $0 + $1.clip.duration * Double($1.times) }
     }
 
     /// 宠物隐藏时停掉渲染循环。
     func setActive(_ active: Bool) {
         self.active = active
+        if !active { closeStage(now: true) }
         updateRenderLoop()
     }
 
@@ -967,18 +995,18 @@ final class PetModelView: SCNView {
         let landingClip = landedFromFlight ? (flightClips["jump_land"] ?? model.clips["land"]) : model.clips["land"]
         if wasAirborne, state != "jump", state != "fall", state != "drag", let landing = landingClip {
             lastState = state
-            _ = play(sequence: [landing], fade: landedFromFlight ? 0.05 : 0.15)
+            _ = play(sequence: [(landing, 1)], fade: landedFromFlight ? 0.05 : 0.15)
             return
         }
         // 一串互动片段：上一段播完接下一段。只在待机时接（来通知、被拖、要走时主切换马上会把它换掉，接了也白接）。
         if state == "idle", currentClip?.state == "interact", now >= clipLockedUntil, !pendingSequence.isEmpty {
             let next = pendingSequence.removeFirst()
             if let current = currentClip?.clip { model.stop(current, fadeOut: 0.12) }
-            model.play(next, loop: false, hold: false, fadeIn: 0.12)
-            currentClip = ("interact", next)
+            model.play(next.clip, loop: false, hold: false, fadeIn: 0.12, times: next.times)
+            currentClip = ("interact", next.clip)
             currentLoops = false
             currentSpeed = 1
-            clipLockedUntil = now.addingTimeInterval(next.duration)
+            clipLockedUntil = now.addingTimeInterval(next.clip.duration * Double(next.times))
         }
         // 一次性片段（挥手）播完前不切走；待机小动作 / 互动则可以被待机以外的状态（提醒 / 拖拽 / 走路 / 睡觉）立刻打断。
         // 坐下 / 起身也锁着，只有被拎起来、跳、掉这种马上要变的才直接切走。
@@ -1033,6 +1061,13 @@ final class PetModelView: SCNView {
             stance = next
             nextStanceAt = now.addingTimeInterval(Double.random(in: 35...90))
             nextFidgetAt = max(nextFidgetAt, now.addingTimeInterval(3))
+        } else if state == "idle", currentClip?.state == "idle", !locked, now >= nextFidgetAt, let act = pickAct(now: now) {
+            // 偶尔演一段：看书、弹吉他、舞剑…
+            let fade: CGFloat = currentClip?.clip.name == stances.first?.name ? 0.2 : 0.45
+            if let duration = play(sequence: steps(act), fade: fade) {
+                nextFidgetAt = now.addingTimeInterval(duration + Double.random(in: fidgetInterval))
+                onAct?(duration)
+            }
         } else if state == "idle", currentClip?.state == "idle", !locked, now >= nextFidgetAt,
                   let fidget = pickFidget(now: now), let current = currentClip?.clip {
             // 待机久了做个小动作，做完（锁到片段结束）再回待机循环。从抱臂 / 叉腰这类站姿进去时过渡拉长。
@@ -1169,6 +1204,10 @@ final class PetModelView: SCNView {
         case .idle, .sleep, .dragged, .jump, .fall, .entering, .leaving, .lounge:
             target = pose.attentive ? 0 : (pose.facingLeft ? -0.45 : 0.45)
         }
+        // 拿着东西演的时候侧一点：正对着看，刺过来的枪、端平的枪管只剩一个点。
+        if currentClip?.state == "interact", currentClip?.clip.motion?.props.isEmpty == false {
+            target = pose.facingLeft ? -0.45 : 0.45
+        }
         // 人形睡觉是侧身坐地抱膝（VRMMotion.hugKnees）：正对镜头会看到裙底，睡下、睡着、起身的整段都固定侧过去，
         // 方向固定（头往右肩靠、脸转向右边，侧向画面右边时脸才朝着镜头）；起身播完再转回来。
         let sleepingVRM = model.vrm != nil && (pose.state == .sleep || currentClip?.clip.name == "get_up")
@@ -1188,6 +1227,7 @@ final class PetModelView: SCNView {
         }
         updateLook(now: now)
         updateLift()
+        updateStage()
 
         // 引擎的跳跃位移是屏幕点：按相机在模型处的可见高度换成场景单位。
         let visibleHeight = 2 * Self.cameraDistance * Float(tan(Self.fieldOfView / 2 * .pi / 180))
@@ -1198,14 +1238,75 @@ final class PetModelView: SCNView {
         }
     }
 
-    /// 挑一个小动作：大动作（跳舞、开合跳…）两分钟内最多一次、约七分之一的机会；不和上一个重样。
+    /// 要不要演一段大的（跳舞、看书、舞剑…）：两分钟内最多一次、约七分之一的机会；不和上一次重样。借给休息画面时不演。
+    private func pickAct(now: Date) -> [String]? {
+        guard window is PetPanel, now.timeIntervalSince(lastBigFidgetAt) > 120, Double.random(in: 0..<1) < 0.15,
+              let act = bigFidgets.filter({ $0 != lastAct }).randomElement() else { return nil }
+        lastBigFidgetAt = now
+        lastAct = act
+        return act
+    }
+
+    /// 挑一个小动作，不和上一个重样。
     private func pickFidget(now: Date) -> GLTFClip? {
-        let big = !bigFidgets.isEmpty && now.timeIntervalSince(lastBigFidgetAt) > 120 && Double.random(in: 0..<1) < 0.15
-        let pool = (big ? bigFidgets : fidgets).filter { $0.name != lastFidgetName }
-        guard let pick = pool.randomElement() ?? fidgets.randomElement() else { return nil }
-        if big { lastBigFidgetAt = now }
+        guard let pick = fidgets.filter({ $0.name != lastFidgetName }).randomElement() ?? fidgets.randomElement() else { return nil }
         lastFidgetName = pick.name
         return pick
+    }
+
+    // MARK: - 大画布（docs/desktop-pet/MOTIONS.md §4）
+
+    /// 正在播的（连同后面排着的）片段宠物窗装不装得下；装不下就开大画布，演完收掉。
+    private func updateStage() {
+        guard let current = currentClip?.clip else { return closeStage(now: false) }
+        guard stagedClip != current.name else { return }
+        stagedClip = current.name
+        let margins = ([current] + pendingSequence.map(\.clip)).map(stageMargins).reduce(into: PetActStage.Margins()) { all, one in
+            all.side = max(all.side, one.side)
+            all.top = max(all.top, one.top)
+            all.bottom = max(all.bottom, one.bottom)
+        }
+        guard margins != PetActStage.Margins(), window is PetPanel, active, stagingAllowed, let pointOfView else { return closeStage(now: false) }
+        if let actStage, actStage.margins.covers(margins) { return }
+        closeStage(now: true)
+        stagedClip = current.name
+        actStage = PetActStage(of: self, camera: pointOfView, margins: margins)
+    }
+
+    /// 这个片段要在宠物窗外面多画多少。人形取景：脚在 y = −0.1，画面看得到 y ≤ 1.377、左右各 0.75（场景单位）。
+    private func stageMargins(_ clip: GLTFClip) -> PetActStage.Margins {
+        guard let motion = clip.motion, bounds.height > 1 else { return PetActStage.Margins() }
+        let visibleHeight = 2 * Self.cameraDistance * Float(tan(Self.fieldOfView / 2 * .pi / 180))
+        let points = Float(bounds.height) / visibleHeight
+        // 转身途中、镜头跟头时会比量出来的再宽一点。
+        let side = motion.reach * 1.08 * fitScale - 0.75, top = motion.top * fitScale - 0.1 - 1.377
+        guard side > 0 || top > 0.03 else { return PetActStage.Margins() }
+        // 往身前砸下来的武器离镜头近，会低过脚底。
+        return PetActStage.Margins(side: CGFloat((max(side, 0) + 0.06) * points).rounded(.up),
+                                   top: CGFloat((max(top, 0) + 0.06) * points).rounded(.up),
+                                   bottom: CGFloat((side > 0 ? 0.25 : 0) * points).rounded(.up))
+    }
+
+    private func closeStage(now: Bool) {
+        if now { stagedClip = nil }
+        actStage?.close(now: now)
+        actStage = nil
+    }
+
+    /// 出场 / 退场编排期间不开大画布（那时宠物窗自己在缩放、淡出）。
+    var stagingAllowed = true {
+        didSet { if !stagingAllowed { closeStage(now: true) } }
+    }
+
+    /// 改大小：画布按新尺寸重开。
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { closeStage(now: true) }
+        super.setFrameSize(newSize)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow !== window { closeStage(now: true) }
     }
 
     /// 头跟着鼠标转（只在站着时；做小动作时转得少一些；走路、跳、睡、互动时回正）。

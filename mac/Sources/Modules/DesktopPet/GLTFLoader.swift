@@ -105,43 +105,94 @@ final class GLTFModel {
     let vrm: VRMRig?
     /// 每个片段播放时的外框（模型根的坐标系），取景用；没要求量的、VRM（按身高取景）是空的。
     let clipBounds: [String: GLTFBounds]
+    /// 人形手里拿的东西（素材库的动作才有）。
+    private let props: VRMPropRack?
 
     init(root: SCNNode, clips: [String: GLTFClip], vrm: VRMRig? = nil, clipBounds: [String: GLTFBounds] = [:]) {
         self.root = root
         self.clips = clips
         self.vrm = vrm
         self.clipBounds = clipBounds
+        props = vrm.map { VRMPropRack(rig: $0, root: root) }
     }
 
-    /// 播放一段动画（同名片段重复播放 = 从头开始）。`hold` = 播完停在最后一帧（坐下 / 躺下这类过渡动作）。
     /// 播一个片段。一次性的片段（`loop` 为假）都停在最后一帧，直到被 `stop`（调用方每次换片段都会先 stop 上一个）：
     /// 播完自动移除的话，从播完到下一段接上之间（≤ 一拍）骨骼会回到绑定姿势（VRM 是 T 字），下一段又从那儿淡入，闪一下。
     /// `hold` 只是给调用方表达「这一段要停住」，行为上一次性片段一律停住。
-    func play(_ clip: GLTFClip, loop: Bool, hold: Bool, fadeIn: CGFloat) {
-        for track in clip.tracks {
+    /// `times`：一次性的片段连播几遍。
+    func play(_ clip: GLTFClip, loop: Bool, hold: Bool, fadeIn: CGFloat, times: Int = 1) {
+        if let same = playing[clip.key] { outgoing.append(same) }
+        serial += 1
+        let now = Playing(key: "\(clip.key)#\(serial)", tracks: clip.tracks)
+        playing[clip.key] = now
+        let repeats: Float = loop ? .infinity : Float(max(times, 1))
+        props?.show(for: clip, repeats: repeats)
+        for track in now.tracks {
             let group = CAAnimationGroup()
             group.animations = track.animations
             group.duration = clip.duration
-            group.repeatCount = loop ? .infinity : 1
+            group.repeatCount = repeats
             if !loop {
                 group.isRemovedOnCompletion = false
                 group.fillMode = .forwards
             }
             group.fadeInDuration = fadeIn
-            track.node.addAnimation(group, forKey: clip.key)
+            track.node.addAnimation(group, forKey: now.key)
         }
+        retire(under: now, fade: fadeIn)
     }
 
+    /// 换片段：先 `stop` 旧的、紧接着 `play` 新的。旧的不马上淡出，垫在新的底下等它完全盖住再撤
+    /// （一边淡出一边淡入，中间会漏出绑定姿势 —— 人形是 T 字）。`fadeOut` 为 0 = 立刻撤掉。
     func stop(_ clip: GLTFClip, fadeOut: CGFloat) {
-        for track in clip.tracks {
-            track.node.removeAnimation(forKey: clip.key, blendOutDuration: fadeOut)
+        if let old = playing.removeValue(forKey: clip.key) {
+            if fadeOut > 0 { outgoing.append(old) } else { old.tracks.forEach { $0.node.removeAnimation(forKey: old.key) } }
+        }
+        clip.release()
+    }
+
+    private struct Playing {
+        let key: String
+        let tracks: [GLTFClip.Track]
+    }
+
+    /// 片段 → 它正在播的那一次。
+    private var playing: [String: Playing] = [:]
+    /// 换下来还没撤的。
+    private var outgoing: [Playing] = []
+    /// 已经被新片段盖住、等淡入完就撤的。
+    private var covered: [(node: SCNNode, key: String)] = []
+    private var serial = 0
+
+    private func retire(under new: Playing, fade: CGFloat) {
+        guard !outgoing.isEmpty || !covered.isEmpty else { return }
+        var driven: [ObjectIdentifier: Set<String>] = [:]
+        for track in new.tracks { driven[ObjectIdentifier(track.node)] = track.keyPaths }
+        for old in outgoing {
+            for track in old.tracks {
+                if track.keyPaths.isSubset(of: driven[ObjectIdentifier(track.node)] ?? []) {
+                    covered.append((track.node, old.key))
+                } else {
+                    // 新片段不管的（表情、少几根骨头的动作）：照常淡出，不然撤的时候跳一下。
+                    track.node.removeAnimation(forKey: old.key, blendOutDuration: fade)
+                }
+            }
+        }
+        outgoing = []
+        let turn = serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(fade) + 0.05) { [weak self] in
+            // 又换了一段：一起留到那一段盖住以后。
+            guard let self, self.serial == turn else { return }
+            for item in self.covered { item.node.removeAnimation(forKey: item.key) }
+            self.covered = []
         }
     }
 
     /// 改正在播的片段的速度（赶路时走路片段跟着加快，脚不打滑）。
     func setSpeed(_ clip: GLTFClip, _ speed: CGFloat) {
-        for track in clip.tracks {
-            track.node.animationPlayer(forKey: clip.key)?.speed = speed
+        guard let now = playing[clip.key] else { return }
+        for track in now.tracks {
+            track.node.animationPlayer(forKey: now.key)?.speed = speed
         }
     }
 }
@@ -151,11 +202,53 @@ struct GLTFClip {
     struct Track {
         let node: SCNNode
         let animations: [CAAnimation]
+
+        var keyPaths: Set<String> { Set(animations.compactMap { ($0 as? CAPropertyAnimation)?.keyPath }) }
     }
 
     let name: String
     let duration: TimeInterval
-    let tracks: [Track]
+    /// 素材库的动作（docs/desktop-pet/MOTIONS.md）：占多大地方、拿什么道具。
+    let motion: VRMLibraryMotion.Info?
+    private let source: Source
+
+    var tracks: [Track] { source.tracks }
+
+    init(name: String, duration: TimeInterval, tracks: [Track]) {
+        self.init(name: name, duration: duration, source: Source(tracks: tracks), motion: nil)
+    }
+
+    init(name: String, duration: TimeInterval, source: Source, motion: VRMLibraryMotion.Info?) {
+        self.name = name
+        self.duration = duration
+        self.source = source
+        self.motion = motion
+    }
+
+    /// 停播以后放掉现采样的关键帧（读模型时就有的不放）。
+    fileprivate func release() { source.release() }
+
+    /// 关键帧从哪儿来：读模型时就采样好的，或者播的时候才采样（素材库动作多，全展开太占内存）。
+    final class Source {
+        private var cached: [Track]?
+        private let make: (() -> [Track])?
+
+        init(tracks: [Track]) {
+            cached = tracks
+            make = nil
+        }
+
+        init(make: @escaping () -> [Track]) { self.make = make }
+
+        var tracks: [Track] {
+            if let cached { return cached }
+            let made = make?() ?? []
+            cached = made
+            return made
+        }
+
+        func release() { if make != nil { cached = nil } }
+    }
 
     var key: String { "pet.clip." + name }
 }

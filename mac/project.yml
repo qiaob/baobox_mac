@@ -19,6 +19,7 @@ targets:
           - "Resources/Pets"
           - "Resources/PhoneTransfer"
           - "Resources/NetCapture"
+          - "Resources/PetMotions"
       # 内置宠物形象：整个文件夹原样拷进 Resources/Pets/<形象>/（每个形象都有自己的 pet.json，
       # 按普通资源平铺会同名冲突）。见 docs/desktop-pet/PACKS.md。
       - path: Sources/Resources/Pets
@@ -32,6 +33,11 @@ targets:
       # 网络抓包的桥脚本（mitmdump 用 -s 加载的 Python 插件）：整个文件夹拷进 Resources/NetCapture/。
       # 见 docs/packet-capture/TECH_DESIGN.md §4。
       - path: Sources/Resources/NetCapture
+        type: folder
+        buildPhase: resources
+      # 桌面宠物的人形动作和道具（mac/scripts/motions/build_library.py 从 3d-resources 打包）：整个文件夹拷进
+      # Resources/PetMotions/。见 docs/desktop-pet/MOTIONS.md。
+      - path: Sources/Resources/PetMotions
         type: folder
         buildPhase: resources
     info:
