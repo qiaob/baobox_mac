@@ -17,7 +17,11 @@ final class PetController: ObservableObject, NotifyPresenting {
     /// 3D 后端：用到 3D 形象时才建（SceneKit / Metal 初始化不便宜，只用 2D 形象的人不必付这个钱）。
     private lazy var modelView = PetModelView()
     /// 3D 视图里当前装着的形象；nil = 显示的是 2D 视图。
-    private var shownModelID: String?
+    private var shownModelID: String? {
+        didSet { shownModelStale = false }
+    }
+    /// 显示着的 3D 形象在磁盘上已经换成新文件了，下次 applyCharacter 要重新读。
+    private var shownModelStale = false
     private var started = false
     /// 气泡、环形菜单各自开着没有（任一开着宠物就站住面向用户）。
     private var bubbleShowing = false
@@ -1113,8 +1117,10 @@ final class PetController: ObservableObject, NotifyPresenting {
     }
 
     /// 换形象：开着动画时先让旧形象退场，再换上新形象出场（#54）。
-    func selectCharacter(_ id: String, reload: Bool = false) {
+    /// `filesReplaced`：这个形象的文件刚换成新的（重装），正显示着它也要重新读。
+    func selectCharacter(_ id: String, reload: Bool = false, filesReplaced: Bool = false) {
         let previous = currentCharacterID
+        if filesReplaced, shownModelID == id { shownModelStale = true }
         UserDefaults.standard.set(id, forKey: PetSettings.characterKey)
         if reload { packages = PetPackageLoader.loadAll() }
         // 退场还没播完 / 新形象还在读：播完、读完时会按最新的选择来。
@@ -1161,7 +1167,7 @@ final class PetController: ObservableObject, NotifyPresenting {
         let package = packages.first { $0.id == id }
         if let package, package.model != nil {
             // 设置页每次打开都会重扫素材包；同一个 3D 形象不重新读模型（否则动画从头来、还白读一遍文件）。
-            if shownModelID == package.id {
+            if shownModelID == package.id, !shownModelStale {
                 loadingModelID = nil
                 petView.setPackage(nil)
                 stage.show(modelView)

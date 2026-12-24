@@ -32,6 +32,8 @@ struct PetModelSpec {
     var idleStances: [String] = []
     /// 偶尔来一段的大动作（自娱自乐），比普通小动作少见。
     var bigFidgets: [String] = []
+    /// 按动作播放时实际占的地方取景（3D 素材库装的形象，docs/desktop-pet/LIBRARY.md §5）；其余按静止姿势。
+    var fitsMotion = false
 
     /// 结合模型里实际有的片段名，给出每个状态用哪段。
     func resolvedClips(available: [String]) -> [String: Clip] {
@@ -293,6 +295,9 @@ final class PetModelView: SCNView {
     private static let cameraDistance: Float = 3.0
     /// 取景时模型被缩放了多少（模型单位 → 场景单位）。
     private var fitScale: Float = 1
+    /// 按动作取景的形象（素材库装的）：片段 → 播它时整个模型要抬高 / 放低多少。其余形象是空的。
+    private var clipLifts: [String: Float] = [:]
+    private var lift: Float = 0
 
     /// VRM 脚下的软影子：贴在地面上，人「站」在地上而不是飘着（试用反馈）。
     private let shadowNode: SCNNode = {
@@ -419,8 +424,9 @@ final class PetModelView: SCNView {
             completion(nil)
             return
         }
+        let measuring = package.model?.fitsMotion ?? false
         DispatchQueue.global(qos: .userInitiated).async {
-            let model = try? GLTFLoader.load(contentsOf: url)
+            let model = try? GLTFLoader.load(contentsOf: url, measuringClips: measuring)
             DispatchQueue.main.async { completion(model) }
         }
     }
@@ -797,6 +803,63 @@ final class PetModelView: SCNView {
         shadowNode.simdScale = SIMD3(0.5, 0.2, 1)
         fitNode.simdPosition = SIMD3(-Float(lo.x + hi.x) / 2 * s, -Float(lo.y) * s - (humanoid ? 0.1 : 0),
                                      -Float(lo.z + hi.z) / 2 * s)
+        clipLifts = [:]
+        lift = 0
+        if !humanoid, model?.clipBounds.isEmpty == false {
+            fitToMotion(still: GLTFBounds(lo: SIMD3(Float(lo.x), Float(lo.y), Float(lo.z)),
+                                          hi: SIMD3(Float(hi.x), Float(hi.y), Float(hi.z))), scale: s, extra: max(scale, 0.1))
+        }
+    }
+
+    /// 素材库装的形象按动作取景（docs/desktop-pet/LIBRARY.md §5）。上面按静止姿势取的景，动作一播就跑出画面的
+    /// （会飞的整个身子抬起来、史莱姆蹦得高、孔雀拖着长尾巴）改按待机 / 走路时实际占的地方来；放得下的大小不变。
+    private func fitToMotion(still: GLTFBounds, scale s: Float, extra: Float) {
+        guard let model else { return }
+        let bounds = model.clipBounds.mapValues { $0.rotated(orientNode.simdOrientation) }
+        guard let idleName = clips["idle"]?.name, let idle = bounds[idleName] else { return }
+        let walkName = clips["walk"]?.name
+        let walk = walkName.flatMap { bounds[$0] } ?? idle
+        let both = idle.union(walk)
+        var center = (still.lo + still.hi) / 2
+        let reach = max(center.x - both.lo.x, both.hi.x - center.x, center.z - both.lo.z, both.hi.z - center.z) * s
+        let hovering = bounds.mapValues { ($0.lo.y - still.lo.y) * s > 0.12 }
+        let refit = hovering[idleName] == true || (both.hi.y - still.lo.y) * s > 1.28
+            || (both.lo.y - still.lo.y) * s < -0.1 || reach > 0.82
+        if refit {
+            let height = max(idle.hi.y - idle.lo.y, walk.hi.y - walk.lo.y, 1e-4)
+            let horizontal = max(both.hi.x - both.lo.x, both.hi.z - both.lo.z, 1e-4)
+            fitScale = min(1.2 / height, 1.35 / horizontal) * extra
+            center = (both.lo + both.hi) / 2
+        }
+        let scale = fitScale
+        clipLifts = Dictionary(uniqueKeysWithValues: bounds.map { name, box in
+            // 每段动作各自落到地面（飞着的留一点离地），睡觉时落下来也还在画面里。
+            var y = -(refit ? box.lo.y : still.lo.y) * scale
+            if refit, hovering[name] == true { y += 0.08 }
+            // 相机略俯视，离镜头近的地方底边高一些：身子往前伸得多的（趴着睡、圆滚滚的）抬一点，别切掉下巴。
+            let sideways = name == walkName && name != idleName
+            let ahead = (box.hi.z - center.z) * scale, aside = max(box.hi.x - center.x, center.x - box.lo.x) * scale
+            let front = 0.85 * (sideways ? aside : 0.9 * ahead + 0.43 * aside)
+            y += min(max(0.362 * front - 0.136, 0), 0.14)
+            return (name, y)
+        })
+        lift = clipLifts[idleName] ?? 0
+        fitNode.simdScale = SIMD3(repeating: scale)
+        fitNode.simdPosition = SIMD3(-center.x * scale, lift, -center.z * scale)
+        // 来通知时跳得比画面还高的（史莱姆）：不用那段，待机着由引擎蹦一下（见 finishFrame 的 bounce）。
+        if let happy = clips["happy"]?.name, let box = bounds[happy], box.hi.y * scale + (clipLifts[happy] ?? 0) > 1.3 {
+            clips["happy"] = PetModelSpec.Clip(name: idleName, loop: true, hold: false)
+        }
+    }
+
+    /// 换了动作：离地高度跟着变。
+    private func updateLift() {
+        guard let name = currentClip?.clip.name, let wanted = clipLifts[name], abs(wanted - lift) > 0.001 else { return }
+        lift = wanted
+        SCNTransaction.begin()
+        SCNTransaction.animationDuration = 0.3
+        fitNode.simdPosition.y = wanted
+        SCNTransaction.commit()
     }
 
     /// 当前是不是 VRM 人形（控制器据此把宠物窗放大、只让人身上接点击）。
@@ -1124,6 +1187,7 @@ final class PetModelView: SCNView {
             SCNTransaction.commit()
         }
         updateLook(now: now)
+        updateLift()
 
         // 引擎的跳跃位移是屏幕点：按相机在模型处的可见高度换成场景单位。
         let visibleHeight = 2 * Self.cameraDistance * Float(tan(Self.fieldOfView / 2 * .pi / 180))

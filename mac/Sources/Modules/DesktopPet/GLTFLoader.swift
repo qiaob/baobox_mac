@@ -17,7 +17,8 @@ enum GLTFLoader {
     /// VRoid 模型常带 4096 的图集，带 mipmap 一张就占约 85 MB 显存（2048 约 21 MB，1024 约 5 MB）。解码时缩到这么大。
     static let maxTextureSize = 2048
 
-    static func load(contentsOf url: URL) throws -> GLTFModel {
+    /// `measuringClips`：量出每个片段播放时的外框（`GLTFModel.clipBounds`）。
+    static func load(contentsOf url: URL, measuringClips: Bool = false) throws -> GLTFModel {
         let file = try Data(contentsOf: url)
         let (json, bin) = try split(file)
         let doc = try JSONDecoder().decode(GLTFDocument.self, from: json)
@@ -38,7 +39,7 @@ enum GLTFLoader {
             }
         }
         let builder = GLTFSceneBuilder(doc: doc, reader: GLTFAccessorReader(doc: doc, buffers: buffers), fileURL: url, vrm: vrm)
-        return builder.build()
+        return builder.build(measuringClips: measuringClips)
     }
 
     /// GLB：12 字节头 + JSON 块 + BIN 块；不是 GLB 就当 .gltf（整份是 JSON）。
@@ -102,11 +103,14 @@ final class GLTFModel {
     let clips: [String: GLTFClip]
     /// 非 nil = VRM 人形模型。
     let vrm: VRMRig?
+    /// 每个片段播放时的外框（模型根的坐标系），取景用；没要求量的、VRM（按身高取景）是空的。
+    let clipBounds: [String: GLTFBounds]
 
-    init(root: SCNNode, clips: [String: GLTFClip], vrm: VRMRig? = nil) {
+    init(root: SCNNode, clips: [String: GLTFClip], vrm: VRMRig? = nil, clipBounds: [String: GLTFBounds] = [:]) {
         self.root = root
         self.clips = clips
         self.vrm = vrm
+        self.clipBounds = clipBounds
     }
 
     /// 播放一段动画（同名片段重复播放 = 从头开始）。`hold` = 播完停在最后一帧（坐下 / 躺下这类过渡动作）。
@@ -412,7 +416,7 @@ private struct GLTFSceneBuilder {
         self.vrm = vrm
     }
 
-    func build() -> GLTFModel {
+    func build(measuringClips: Bool) -> GLTFModel {
         let specs = doc.nodes ?? []
         let nodes = specs.map(makeNode)
         var hasParent = [Bool](repeating: false, count: nodes.count)
@@ -424,6 +428,7 @@ private struct GLTFSceneBuilder {
         }
         var materialCache: [Int: SCNMaterial] = [:]
         var skinned: [SCNNode] = []
+        var outline = GLTFOutline()
         let morphTargets = vrm?.morphTargets ?? [:]
         var morphs: [Int: [(node: SCNNode, map: [Int: Int])]] = [:]
         for (i, spec) in specs.enumerated() {
@@ -432,7 +437,8 @@ private struct GLTFSceneBuilder {
             for primitive in mesh.primitives ?? [] {
                 guard let (child, morphMap) = makePrimitive(primitive, skin: skin, meshWorld: nodes[i].simdWorldTransform,
                                                             nodes: nodes, morphTargets: morphTargets[meshIndex] ?? [],
-                                                            materials: &materialCache) else { continue }
+                                                            materials: &materialCache,
+                                                            meshNode: nodes[i], outline: &outline) else { continue }
                 if !morphMap.isEmpty { morphs[meshIndex, default: []].append((child, morphMap)) }
                 if child.skinner != nil {
                     skinned.append(child)
@@ -458,7 +464,9 @@ private struct GLTFSceneBuilder {
             // 模型自带同名动画时以模型的为准。
             for (name, clip) in VRMMotion.clips(for: made) where clips[name] == nil { clips[name] = clip }
         }
-        return GLTFModel(root: root, clips: clips, vrm: rig)
+        return GLTFModel(root: root, clips: clips, vrm: rig,
+                         clipBounds: measuringClips && rig == nil
+                             ? clips.compactMapValues { outline.bounds(root: root, clip: $0) } : [:])
     }
 
     private func makeNode(_ spec: GLTFNode) -> SCNNode {
@@ -491,7 +499,8 @@ private struct GLTFSceneBuilder {
     /// `morphTargets` = 要建的形变目标（glTF 下标）；返回的 map 是「glTF 下标 → SCNMorpher 下标」。
     private func makePrimitive(_ primitive: GLTFPrimitive, skin: GLTFSkin?, meshWorld: simd_float4x4, nodes: [SCNNode],
                                morphTargets: Set<Int>,
-                               materials: inout [Int: SCNMaterial]) -> (SCNNode, [Int: Int])? {
+                               materials: inout [Int: SCNMaterial], meshNode: SCNNode,
+                               outline: inout GLTFOutline) -> (SCNNode, [Int: Int])? {
         let attributes = primitive.attributes ?? [:]
         guard (primitive.mode ?? 4) == 4,
               reader.componentCount(attributes["POSITION"]) == 3,
@@ -516,6 +525,7 @@ private struct GLTFSceneBuilder {
                             weights: data.weights, joints: data.joints)
             skinning = data
         }
+        if vrm == nil { outline.parts.append(Self.outlinePart(positions: positions, skinning: skinning, meshNode: meshNode)) }
         let finalNormals = normals ?? Self.computeNormals(positions: positions, indices: indices)
         var sources = [
             Self.source(positions, semantic: .vertex, components: 3),
@@ -580,6 +590,22 @@ private struct GLTFSceneBuilder {
             )
         }
         return (node, morphMap)
+    }
+
+    /// 均匀抽一部分顶点；没蒙皮的网格整个跟着它的节点走。
+    private static func outlinePart(positions: [Float], skinning: Skinning?, meshNode: SCNNode) -> GLTFOutline.Part {
+        let count = positions.count / 3
+        let picked = Array(stride(from: 0, to: count, by: max(1, (count + GLTFOutline.maxVertices - 1) / GLTFOutline.maxVertices)))
+        let points = picked.map { SIMD3(positions[$0 * 3], positions[$0 * 3 + 1], positions[$0 * 3 + 2]) }
+        guard let skinning else {
+            return GLTFOutline.Part(bones: [meshNode], inverseBinds: [matrix_identity_float4x4], positions: points,
+                                    joints: points.map { _ in .zero }, weights: points.map { _ in SIMD4(1, 0, 0, 0) })
+        }
+        return GLTFOutline.Part(
+            bones: skinning.bones, inverseBinds: skinning.inverseBinds, positions: points,
+            joints: picked.map { SIMD4(skinning.joints[$0 * 4], skinning.joints[$0 * 4 + 1], skinning.joints[$0 * 4 + 2], skinning.joints[$0 * 4 + 3]) },
+            weights: picked.map { SIMD4(skinning.weights[$0 * 4], skinning.weights[$0 * 4 + 1], skinning.weights[$0 * 4 + 2], skinning.weights[$0 * 4 + 3]) }
+        )
     }
 
     private func makeSkinning(_ skin: GLTFSkin, attributes: [String: Int], vertexCount: Int, nodes: [SCNNode]) -> Skinning? {

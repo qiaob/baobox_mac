@@ -215,6 +215,7 @@ targets:
       - path: Sources/Modules/AIGuide/Logic
       - path: Sources/Modules/NetCapture/Logic
       - path: Sources/Modules/NetCheck/Logic
+      - path: Sources/Modules/DesktopPet/Logic
       - path: Sources/Core/Launcher
       - path: Sources/Modules/Launcher/Logic
       - path: Sources/Modules/SelectionTranslate/SelectionPanelPlacement.swift
